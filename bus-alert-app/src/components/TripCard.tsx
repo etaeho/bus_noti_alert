@@ -2,16 +2,19 @@
  * 홈 화면 경로 카드 (출근길 · 퇴근길 · 운동/학원에서 출발하는 경로)
  *  - 지금 출발하면 무엇을 타는지 (첫 차편 → 환승 차편) · 도착 시각 ± 오차
  *  - 단계별 시각 타임라인 (걷기 · 기다리기 · 버스/지하철), 추정 단계는 "추정" 표시
- *  - 다른 선택지 도착 시각 · 차로 가면 도착 시각
+ *  - 다른 선택지 도착 시각
+ *  - 이동 방식 (대중교통 · 차 · 역까지 차): 오늘 정해진 방식과 근거, 눌러서 직접 고르기, 방식별 도착 비교
  */
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { hhmm, minText } from '../core/commute';
 import { routeStyle } from '../core/routeStyle';
-import { lineLabel, type PlannedOption, type TripStep } from '../core/trip';
-import type { TransitSegment, Trip, TripKind } from '../core/trip.types';
-import { useTripPlan } from '../services/useTripPlan';
+import { targetArriveAt, type AllModePlans } from '../core/modes';
+import { lineLabel, type PlannedOption, type PlannedTrip, type TripStep } from '../core/trip';
+import type { ModeDecision, TransitSegment, TravelMode, Trip, TripKind } from '../core/trip.types';
+import { useTripPlans } from '../services/useTripPlan';
 import { Icon, useTheme, type IconName, type Theme } from './ui';
 
 const REFRESH_SEC = 20;
@@ -51,34 +54,122 @@ function plusMinus(sec: number): string {
 function stepIcon(s: TripStep): IconName {
   if (s.kind === 'walk') return 'walk';
   if (s.kind === 'wait') return 'time-outline';
+  if (s.kind === 'drive') return 'car-outline';
   return s.mode === 'subway' ? 'subway-outline' : 'bus-outline';
 }
 
 function optionLabel(trip: Trip, o: PlannedOption): string {
-  return o.lines.map((l, i) => pillText(trip.segments[i], l)).join(' → ');
+  return o.lines
+    .map((l, i) => (l ? pillText(trip.segments[i], l) : ''))
+    .filter(Boolean)
+    .join(' → ');
+}
+
+const MODES: { mode: TravelMode; label: string; icon: IconName }[] = [
+  { mode: 'transit', label: '대중교통', icon: 'bus-outline' },
+  { mode: 'car', label: '차', icon: 'car-outline' },
+  { mode: 'park-ride', label: '역까지 차', icon: 'car-sport-outline' },
+];
+
+const REASON_ICON: Record<ModeDecision['reason'], IconName> = {
+  default: 'navigate-outline',
+  manual: 'hand-left-outline',
+  'car-weekday': 'repeat-outline',
+  'car-date': 'today-outline',
+  calendar: 'calendar-outline',
+  'detected-driving': 'speedometer-outline',
+  late: 'alert-circle-outline',
+};
+
+function reasonText(d: ModeDecision): string {
+  switch (d.reason) {
+    case 'manual':
+      return '직접 선택 · 다시 누르면 자동';
+    case 'detected-driving':
+      return '차로 이동 중으로 감지';
+    case 'car-date':
+      return '오늘 날짜를 차로 표시';
+    case 'car-weekday':
+      return d.note ?? '이 요일은 차로';
+    case 'calendar':
+      return d.note ?? '캘린더 일정';
+    case 'late':
+      return d.note ?? '대중교통으로는 늦음';
+    default:
+      return d.note ?? '';
+  }
+}
+
+function plansFor(plans: AllModePlans, mode: TravelMode): PlannedTrip | null {
+  return mode === 'car' ? plans.car : mode === 'park-ride' ? plans.parkRide : plans.transit;
+}
+
+/** 목표 도착 시각 대비 여유 / 늦음 */
+function targetText(trip: Trip, at: number, arriveAt: number): { text: string; late: boolean } | null {
+  const target = targetArriveAt(trip, at);
+  if (target == null || !trip.targetArrive) return null;
+  const diffMin = Math.round((target - arriveAt) / 60_000);
+  const goal = `목표 ${String(trip.targetArrive.hour).padStart(2, '0')}:${String(trip.targetArrive.minute).padStart(2, '0')}`;
+  if (diffMin > 0) return { text: `${goal} · ${diffMin}분 여유`, late: false };
+  if (diffMin === 0) return { text: `${goal} · 딱 맞음`, late: false };
+  return { text: `${goal} · ${-diffMin}분 늦음`, late: true };
 }
 
 export function TripCard({ trip }: { trip: Trip }) {
   const t = useTheme();
-  const { plan, error, fromHere } = useTripPlan(trip, REFRESH_SEC);
+  const { decision, plans, error, fromHere, setManualMode } = useTripPlans(trip, REFRESH_SEC);
+  /** 누른 직후 다시 계산될 때까지 먼저 보여 줄 방식 */
+  const [pending, setPending] = useState<TravelMode | null>(null);
+
+  const available = MODES.filter((m) => m.mode === 'transit' || (trip.hasCar && !!plans && !!plansFor(plans, m.mode)));
+  const wanted = pending ?? decision?.mode ?? 'transit';
+  const mode: TravelMode = plans && plansFor(plans, wanted) ? wanted : 'transit';
+  const plan = plans ? plansFor(plans, mode) : null;
+
+  const choose = (m: TravelMode) => {
+    // 직접 고른 방식을 다시 누르면 자동으로
+    const clear = decision?.reason === 'manual' && decision.mode === m;
+    setPending(clear ? null : m);
+    void setManualMode(clear ? null : m)
+      .catch(() => undefined)
+      .finally(() => setPending(null));
+  };
 
   const best = plan?.best ?? null;
-  const car = plan?.car ?? null;
-  const goCar = plan?.recommend === 'car' && !!car;
-  const tone = !plan ? t.sub : goCar ? t.warning : best?.state === 'hurry' ? t.danger : best ? t.success : t.danger;
+  const isCar = mode === 'car';
+  const tone = !plan ? t.sub : isCar ? t.warning : best?.state === 'hurry' ? t.danger : best ? t.success : t.danger;
   const others = (plan?.options ?? []).filter((o) => o !== best && o.state !== 'miss').slice(0, 3);
 
-  const action = goCar
-    ? '차로 가세요'
-    : !best
-      ? ''
+  const action = !best
+    ? ''
+    : isCar
+      ? '차로 가세요'
       : best.state === 'hurry'
         ? '서두르면 탈 수 있어요'
         : best.slackSec < 120
           ? '지금 출발하세요'
           : `${minText(best.slackSec)} 안에 출발`;
-  const arriveAt = goCar ? car!.arriveAt : best?.arriveAt;
-  const unc = goCar ? '' : best ? plusMinus(best.uncertaintySec) : '';
+  const sub = !best
+    ? ''
+    : isCar
+      ? plan?.car
+        ? `차로 약 ${minText(plan.car.sec)}`
+        : ''
+      : best.state === 'hurry'
+        ? '빠른 걸음으로'
+        : `${hhmm(best.leaveBy)}까지 출발`;
+  const unc = best ? plusMinus(best.uncertaintySec) : '';
+  const target = plan && best ? targetText(trip, plan.at, best.arriveAt) : null;
+  // 역까지 차는 앞 구간을 건너뛰어 lines 에 '' 가 들어 있음
+  const visibleLines = best ? best.lines.map((l, i) => ({ l, i })).filter((x) => x.l) : [];
+  const showCarPill = mode !== 'transit';
+
+  const compare = plans
+    ? available
+        .filter((m) => m.mode !== mode)
+        .map((m) => ({ ...m, at: plansFor(plans, m.mode)?.best?.arriveAt ?? null }))
+        .filter((m): m is (typeof MODES)[number] & { at: number } => m.at != null)
+    : [];
 
   return (
     <Pressable
@@ -98,91 +189,157 @@ export function TripCard({ trip }: { trip: Trip }) {
         </View>
       </View>
 
-      {!plan && !error ? <ActivityIndicator style={{ alignSelf: 'flex-start', marginVertical: 14 }} /> : null}
-      {error && !plan ? <Text style={{ color: t.danger, marginTop: 8, fontSize: 13.5 }}>{error}</Text> : null}
+      {plans && available.length > 1 ? (
+        <View style={[styles.segmented, { backgroundColor: t.chip }]} accessibilityRole="tablist">
+          {available.map((m) => {
+            const sel = m.mode === mode;
+            return (
+              <Pressable
+                key={m.mode}
+                onPress={() => choose(m.mode)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: sel }}
+                accessibilityLabel={`${m.label}로 안내`}
+                hitSlop={{ top: 4, bottom: 4 }}
+                style={({ pressed }) => [
+                  styles.segment,
+                  sel && styles.segmentSel,
+                  sel && { backgroundColor: t.card, shadowColor: t.shadow },
+                  pressed && !sel && { opacity: 0.6 },
+                ]}
+              >
+                <Icon name={m.icon} size={15} color={sel ? t.text : t.sub} />
+                <Text style={[styles.segmentText, { color: sel ? t.text : t.sub, fontWeight: sel ? '700' : '600' }]} numberOfLines={1}>
+                  {m.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+
+      {decision && decision.reason !== 'default' && !pending ? (
+        <View style={styles.reason}>
+          <Icon name={REASON_ICON[decision.reason]} size={13} color={decision.reason === 'late' ? t.danger : t.primary} />
+          <Text
+            style={{ color: decision.reason === 'late' ? t.danger : t.primary, fontSize: 12.5, fontWeight: '600', marginLeft: 4, flexShrink: 1 }}
+            numberOfLines={1}
+          >
+            {reasonText(decision)}
+          </Text>
+        </View>
+      ) : null}
+
+      {!plans && !error ? <ActivityIndicator style={{ alignSelf: 'flex-start', marginVertical: 14 }} /> : null}
+      {error && !plans ? <Text style={{ color: t.danger, marginTop: 8, fontSize: 13.5 }}>{error}</Text> : null}
 
       {plan ? (
         <>
-          {best || goCar ? (
+          {best ? (
             <View style={styles.hero}>
               <View style={{ flex: 1 }}>
                 <View style={styles.pills}>
-                  {goCar ? (
+                  {showCarPill ? (
                     <View style={[styles.pill, { backgroundColor: t.warning }]}>
                       <Icon name="car-outline" size={18} color="#FFFFFF" />
                     </View>
-                  ) : (
-                    best!.lines.map((l, i) => (
-                      <View key={`${i}-${l}`} style={styles.pillWrap}>
-                        {i > 0 ? <Icon name="chevron-forward" size={14} color={t.sub} style={{ marginHorizontal: 2 }} /> : null}
-                        <View style={[styles.pill, { backgroundColor: lineColor(trip.segments[i], l) }]}>
-                          <Text style={styles.pillText} numberOfLines={1}>
-                            {pillText(trip.segments[i], l)}
-                          </Text>
-                        </View>
+                  ) : null}
+                  {visibleLines.map(({ l, i }, k) => (
+                    <View key={`${i}-${l}`} style={styles.pillWrap}>
+                      {k > 0 || showCarPill ? <Icon name="chevron-forward" size={14} color={t.sub} style={{ marginHorizontal: 2 }} /> : null}
+                      <View style={[styles.pill, { backgroundColor: lineColor(trip.segments[i], l) }]}>
+                        <Text style={styles.pillText} numberOfLines={1}>
+                          {pillText(trip.segments[i], l)}
+                        </Text>
                       </View>
-                    ))
-                  )}
+                    </View>
+                  ))}
                 </View>
-                <Text style={[styles.heroTitle, { color: !goCar && best?.state === 'hurry' ? t.danger : t.text }]}>{action}</Text>
-                {goCar ? <Text style={{ color: t.sub, fontSize: 13 }}>차로 약 {minText(car!.sec)}</Text> : null}
-                {!goCar && best ? (
-                  <Text style={{ color: t.sub, fontSize: 13 }}>
-                    {best.state === 'hurry' ? '빠른 걸음으로' : `${hhmm(best.leaveBy)}까지 출발`}
+                <Text style={[styles.heroTitle, { color: !isCar && best.state === 'hurry' ? t.danger : t.text }]}>{action}</Text>
+                {sub ? <Text style={{ color: t.sub, fontSize: 13 }}>{sub}</Text> : null}
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[styles.arrive, { color: target?.late ? t.danger : t.text }]}>{hhmm(best.arriveAt)}</Text>
+                <Text style={{ color: t.sub, fontSize: 12.5 }} numberOfLines={1}>
+                  {unc ? `${unc} · ` : ''}
+                  {trip.destination.name} 도착
+                </Text>
+                {target ? (
+                  <Text style={{ color: target.late ? t.danger : t.success, fontSize: 12.5, fontWeight: '700', marginTop: 1 }} numberOfLines={1}>
+                    {target.text}
                   </Text>
                 ) : null}
               </View>
-              {arriveAt ? (
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={[styles.arrive, { color: t.text }]}>{hhmm(arriveAt)}</Text>
-                  <Text style={{ color: t.sub, fontSize: 12.5 }} numberOfLines={1}>
-                    {unc ? `${unc} · ` : ''}
-                    {trip.destination.name} 도착
-                  </Text>
-                </View>
-              ) : null}
             </View>
           ) : (
             <View style={{ marginTop: 10 }}>
-              <Text style={[styles.heroTitle, { color: t.danger }]}>{plan.headline}</Text>
+              <Text style={[styles.heroTitle, { color: t.danger }]}>{plan.headline || '지금 탈 수 있는 차편이 없습니다'}</Text>
               {plan.detail ? <Text style={{ color: t.sub, fontSize: 13, marginTop: 2 }}>{plan.detail}</Text> : null}
             </View>
           )}
 
           {best ? (
             <View style={[styles.timeline, { borderColor: t.border }]}>
-              {goCar ? <Text style={[styles.tlCaption, { color: t.sub }]}>대중교통으로 가면</Text> : null}
               {best.steps.map((s, i) => (
-                <TimelineRow key={`${i}-${s.startAt}`} t={t} time={hhmm(s.startAt)} icon={stepIcon(s)} title={s.title} estimated={s.estimated} color={s.kind === 'ride' ? lineColor(s.segmentIndex != null ? trip.segments[s.segmentIndex] : undefined, s.line ?? '') : undefined} />
+                <TimelineRow
+                  key={`${i}-${s.startAt}`}
+                  t={t}
+                  time={hhmm(s.startAt)}
+                  icon={stepIcon(s)}
+                  title={s.title}
+                  estimated={s.estimated}
+                  color={
+                    s.kind === 'ride'
+                      ? lineColor(s.segmentIndex != null ? trip.segments[s.segmentIndex] : undefined, s.line ?? '')
+                      : s.kind === 'drive'
+                        ? t.warning
+                        : undefined
+                  }
+                />
               ))}
               <TimelineRow t={t} time={hhmm(best.arriveAt)} icon="flag-outline" title={`${trip.destination.name} 도착`} last bold />
             </View>
           ) : null}
 
-          {others.length || car ? (
+          {others.length ? (
             <View style={styles.alts}>
-              {others.map((o) => (
-                <View key={`${o.lines.join('-')}-${o.arriveAt}`} style={[styles.alt, { backgroundColor: t.card }]}>
-                  <Text style={[styles.altRoute, { color: lineColor(trip.segments[0], o.lines[0] ?? '') }]} numberOfLines={1}>
-                    {optionLabel(trip, o)}
-                  </Text>
-                  <Text style={{ color: t.text, fontSize: 12.5 }}>{hhmm(o.arriveAt)} 도착</Text>
-                </View>
-              ))}
-              {goCar && best ? (
-                <View style={[styles.alt, { backgroundColor: t.card }]}>
-                  <Text style={[styles.altRoute, { color: lineColor(trip.segments[0], best.lines[0] ?? '') }]} numberOfLines={1}>
-                    {optionLabel(trip, best)}
-                  </Text>
-                  <Text style={{ color: t.text, fontSize: 12.5 }}>{hhmm(best.arriveAt)} 도착</Text>
-                </View>
-              ) : null}
-              {car && !goCar ? (
-                <View style={[styles.alt, { backgroundColor: t.card }]}>
-                  <Icon name="car-outline" size={14} color={t.sub} />
-                  <Text style={{ color: t.text, fontSize: 12.5, marginLeft: 4 }}>차 {hhmm(car.arriveAt)} 도착</Text>
-                </View>
-              ) : null}
+              {others.map((o) => {
+                const first = Math.max(0, o.lines.findIndex(Boolean));
+                return (
+                  <View key={`${o.lines.join('-')}-${o.arriveAt}`} style={[styles.alt, { backgroundColor: t.card }]}>
+                    <Text style={[styles.altRoute, { color: lineColor(trip.segments[first], o.lines[first] ?? '') }]} numberOfLines={1}>
+                      {optionLabel(trip, o)}
+                    </Text>
+                    <Text style={{ color: t.text, fontSize: 12.5 }}>{hhmm(o.arriveAt)} 도착</Text>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {compare.length && best ? (
+            <View style={[styles.compare, { borderColor: t.border }]}>
+              {compare.map((m) => {
+                const d = Math.round((m.at - best.arriveAt) / 60_000);
+                const diff = d === 0 ? '같음' : d > 0 ? `${d}분 늦게` : `${-d}분 빨리`;
+                return (
+                  <Pressable
+                    key={m.mode}
+                    onPress={() => choose(m.mode)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${m.label}로 바꾸기, ${hhmm(m.at)} 도착`}
+                    style={({ pressed }) => [styles.cmp, { backgroundColor: t.card, opacity: pressed ? 0.6 : 1 }]}
+                  >
+                    <Icon name={m.icon} size={15} color={t.sub} />
+                    <Text style={{ color: t.text, fontSize: 13, fontWeight: '600', marginLeft: 5 }} numberOfLines={1}>
+                      {m.label} {hhmm(m.at)}
+                    </Text>
+                    <Text style={{ color: d < 0 ? t.success : t.sub, fontSize: 12, marginLeft: 5 }} numberOfLines={1}>
+                      {diff}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
           ) : null}
 
@@ -288,6 +445,13 @@ const styles = StyleSheet.create({
   tlLine: { width: 2, flex: 1, minHeight: 10, marginVertical: 2 },
   tlBody: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingTop: 3, paddingBottom: 10, paddingLeft: 6 },
   estBadge: { marginLeft: 6, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 },
+  segmented: { flexDirection: 'row', borderRadius: 10, padding: 3, marginTop: 10 },
+  segment: { flex: 1, height: 38, borderRadius: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  segmentSel: { shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+  segmentText: { fontSize: 13.5, marginLeft: 4 },
+  reason: { flexDirection: 'row', alignItems: 'center', marginTop: 8 },
+  compare: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  cmp: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, minHeight: 44, borderRadius: 22, marginRight: 6, marginBottom: 6 },
   alts: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 4 },
   alt: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, height: 32, borderRadius: 16, marginRight: 6, marginBottom: 6 },
   altRoute: { fontSize: 13, fontWeight: '800', marginRight: 6, maxWidth: 140 },

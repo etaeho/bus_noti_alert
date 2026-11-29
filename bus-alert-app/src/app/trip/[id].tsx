@@ -2,6 +2,7 @@
  * 경로 설정 (출근길 · 퇴근길 · 기타)
  *  출발지 → 구간들(버스 / 대전 1호선) → 도착지, 걷는 속도, 차 비교, 자동 안내 시간대 · 요일 · 출발지 반경
  *  퇴근 후 운동·학원에서 출발하는 경로는 출발지를 바꿔 따로 만든다 → 그곳을 나설 때 안내
+ *  차로 가는 날: 목표 도착 시각 · 요일 · 날짜 · 캘린더 키워드 · 역까지 차 구간
  */
 import * as Location from 'expo-location';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -24,7 +25,8 @@ import { stopRoutes } from '../../core/busApi';
 import { minText } from '../../core/commute';
 import { distanceM } from '../../core/decide';
 import { DAEJEON_LINE1, DAEJEON_LINE1_STATIONS, findNearestStations } from '../../core/subway';
-import { lineLabel, walkSecBetween } from '../../core/trip';
+import { DEFAULT_CAR_KEYWORDS, localDateKey } from '../../core/modes';
+import { lineLabel, parkRideIndex, walkSecBetween } from '../../core/trip';
 import type { BusSegment, LatLng, Place, Station, SubwaySegment, TransitSegment, Trip, TripKind } from '../../core/trip.types';
 import { WEEKDAY_LABELS, type StopCandidate, type Weekday } from '../../core/types';
 import { requestLocationPermissions } from '../../services/background';
@@ -215,13 +217,21 @@ export default function TripEditScreen() {
     if (j < 0 || j >= trip.segments.length) return;
     const segs = [...trip.segments];
     [segs[i], segs[j]] = [segs[j], segs[i]];
-    setSegments(segs);
+    const pr = trip.parkRideSegment;
+    set({ segments: segs, parkRideSegment: pr === i ? j : pr === j ? i : pr });
   };
 
   const removeSeg = (i: number) =>
     Alert.alert('구간 삭제', `${i + 1}번째 구간을 삭제할까요?`, [
       { text: '취소', style: 'cancel' },
-      { text: '삭제', style: 'destructive', onPress: () => setTrip((p) => (p ? { ...p, segments: p.segments.filter((_, j) => j !== i) } : p)) },
+      {
+        text: '삭제',
+        style: 'destructive',
+        onPress: () =>
+          setTrip((p) =>
+            p ? { ...p, segments: p.segments.filter((_, j) => j !== i), parkRideSegment: p.parkRideSegment === i ? undefined : p.parkRideSegment != null && p.parkRideSegment > i ? p.parkRideSegment - 1 : p.parkRideSegment } : p,
+          ),
+      },
     ]);
 
   const toggleRoute = (i: number, r: string) =>
@@ -241,8 +251,11 @@ export default function TripEditScreen() {
     if (!trip.segments.length) return Alert.alert('구간 필요', '버스 구간이나 지하철 구간을 하나 이상 추가해 주세요.');
     const bad = trip.segments.findIndex((s) => !segComplete(s));
     if (bad >= 0) return Alert.alert('구간 확인', `${bad + 1}번째 구간의 타는 곳과 내리는 곳을 모두 골라 주세요.`);
+    const todayKey = localDateKey(Date.now());
     const final: Trip = {
       ...trip,
+      // 지난 날짜는 정리
+      carDates: trip.carDates?.filter((d) => d >= todayKey),
       label: trip.label.trim(),
       origin: { ...trip.origin, name: trip.origin.name.trim() || '출발지' },
       destination: hasPlace(trip.destination)
@@ -450,6 +463,8 @@ export default function TripEditScreen() {
           />
         </Card>
 
+        <CarDaysSection t={t} trip={trip} set={set} />
+
         <SectionTitle>출발지를 나설 때 자동 안내</SectionTitle>
         <Card>
           <ToggleRow
@@ -497,6 +512,184 @@ export default function TripEditScreen() {
         })() : undefined}
       />
     </KeyboardAvoidingView>
+  );
+}
+
+/** 차로 가는 날: 목표 도착 시각 · 요일 · 날짜 · 캘린더 키워드 · 역까지 차 구간 */
+function CarDaysSection({ t, trip, set }: { t: Theme; trip: Trip; set: (patch: Partial<Trip>) => void }) {
+  const [kwDraft, setKwDraft] = useState('');
+  const today = new Date();
+  const todayKey = localDateKey(today.getTime());
+  // 이번 주 일요일부터 5주
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay());
+  const days = Array.from({ length: 35 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+  const weeks = Array.from({ length: 5 }, (_, w) => days.slice(w * 7, w * 7 + 7));
+  const carDates = trip.carDates ?? [];
+  const carWeekdays = trip.carWeekdays ?? [];
+  const keywords = trip.carKeywords?.length ? trip.carKeywords : null;
+  const last = days[days.length - 1];
+
+  const toggleWeekday = (d: Weekday) =>
+    set({ carWeekdays: carWeekdays.includes(d) ? carWeekdays.filter((x) => x !== d) : ([...carWeekdays, d].sort() as Weekday[]) });
+  const toggleDate = (key: string) =>
+    set({ carDates: carDates.includes(key) ? carDates.filter((x) => x !== key) : [...carDates, key].sort() });
+  const addKeyword = () => {
+    const k = kwDraft.trim();
+    if (!k) return;
+    const cur = trip.carKeywords ?? DEFAULT_CAR_KEYWORDS;
+    if (!cur.some((x) => x.toLowerCase() === k.toLowerCase())) set({ carKeywords: [...cur, k] });
+    setKwDraft('');
+  };
+  const removeKeyword = (k: string) => set({ carKeywords: (trip.carKeywords ?? DEFAULT_CAR_KEYWORDS).filter((x) => x !== k) });
+
+  const prIndex = parkRideIndex(trip);
+  const segName = (seg: TransitSegment) =>
+    seg.mode === 'bus' ? (hasStop(seg.board) ? seg.board.stopName : '타는 정류장') : stationName(seg.board);
+  const segLine = (seg: TransitSegment) =>
+    seg.mode === 'bus' ? (seg.routes.length ? seg.routes.map((r) => `${r}번`).join(' · ') : '버스') : `대전 ${lineLabel(seg, '')}`;
+
+  return (
+    <>
+      <SectionTitle>차로 가는 날</SectionTitle>
+      <Card>
+        <Muted style={{ marginTop: 0 }}>당직처럼 차로 가는 날은 캘린더 일정 제목에 &apos;당직&apos;이 있으면 자동으로 차 안내로 바뀝니다.</Muted>
+        {!trip.hasCar ? (
+          <Text style={{ color: t.warning, fontSize: 13, marginTop: 6 }}>위의 &apos;차로 가는 것과 비교&apos;를 켜야 차 안내가 나옵니다.</Text>
+        ) : null}
+
+        <ToggleRow
+          label="도착 목표 시각"
+          hint="대중교통으로 늦을 것 같으면 차나 역까지 차를 먼저 권해 드려요"
+          value={!!trip.targetArrive}
+          onChange={(v) => set({ targetArrive: v ? (trip.kind === 'work' ? { hour: 9, minute: 0 } : { hour: 19, minute: 0 }) : undefined })}
+        />
+        {trip.targetArrive ? (
+          <View style={{ alignItems: 'center', marginBottom: 4 }}>
+            <TimeStepper value={trip.targetArrive} onChange={(v) => set({ targetArrive: v })} />
+          </View>
+        ) : null}
+
+        <Label hint="매주 이 요일은 차로 안내">차로 가는 요일</Label>
+        <View style={styles.wrap}>
+          {WEEKDAY_LABELS.map((lbl, i) => (
+            <Chip key={lbl} label={lbl} selected={carWeekdays.includes(i as Weekday)} onPress={() => toggleWeekday(i as Weekday)} />
+          ))}
+        </View>
+
+        <Label hint="날짜를 눌러 차로 가는 날로 표시">
+          {`차로 가는 날짜 · ${start.getMonth() + 1}월 ${start.getDate()}일 ~ ${last.getMonth() + 1}월 ${last.getDate()}일`}
+        </Label>
+        <View style={styles.calRow}>
+          {WEEKDAY_LABELS.map((lbl, i) => (
+            <Text key={lbl} style={[styles.calHead, { color: i === 0 ? t.danger : t.sub }]}>
+              {lbl}
+            </Text>
+          ))}
+        </View>
+        {weeks.map((week, w) => (
+          <View key={w} style={styles.calRow}>
+            {week.map((d) => {
+              const key = localDateKey(d.getTime());
+              const past = key < todayKey;
+              const sel = carDates.includes(key);
+              const byWeekday = carWeekdays.includes(d.getDay() as Weekday);
+              const isToday = key === todayKey;
+              const showMonth = d.getDate() === 1 || (w === 0 && d.getDay() === 0);
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => toggleDate(key)}
+                  disabled={past}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: sel, disabled: past }}
+                  accessibilityLabel={`${d.getMonth() + 1}월 ${d.getDate()}일${sel ? ', 차로 가는 날' : ''}`}
+                  style={({ pressed }) => [styles.calCell, { opacity: past ? 0.3 : pressed ? 0.6 : 1 }]}
+                >
+                  <View
+                    style={[
+                      styles.calDay,
+                      sel ? { backgroundColor: t.primary } : byWeekday ? { backgroundColor: t.primarySoft } : null,
+                      isToday && !sel ? { borderWidth: 1.5, borderColor: t.primary } : null,
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: sel ? t.primaryText : byWeekday ? t.primary : t.text,
+                        fontSize: showMonth ? 11.5 : 14,
+                        fontWeight: sel || isToday ? '800' : '600',
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {showMonth ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate()}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ))}
+        <View style={styles.legend}>
+          <View style={[styles.legendDot, { backgroundColor: t.primary }]} />
+          <Muted style={{ marginTop: 0, marginRight: 12 }}>표시한 날</Muted>
+          <View style={[styles.legendDot, { backgroundColor: t.primarySoft }]} />
+          <Muted style={{ marginTop: 0 }}>차로 가는 요일</Muted>
+        </View>
+
+        <Label hint="카카오 톡캘린더 · 휴대폰 캘린더 일정 제목에 이 단어가 있으면 차로 가는 날">캘린더 키워드</Label>
+        <View style={styles.wrap}>
+          {(keywords ?? DEFAULT_CAR_KEYWORDS).map((k) => (
+            <Pressable
+              key={k}
+              onPress={keywords ? () => removeKeyword(k) : undefined}
+              disabled={!keywords}
+              accessibilityRole="button"
+              accessibilityLabel={keywords ? `${k} 키워드 삭제` : `${k} (기본 키워드)`}
+              hitSlop={{ top: 5, bottom: 5 }}
+              style={({ pressed }) => [styles.kwChip, { backgroundColor: t.chip, opacity: pressed ? 0.6 : 1 }]}
+            >
+              <Text style={{ color: t.text, fontWeight: '600', fontSize: 13.5 }}>
+                {k}
+                {keywords ? '' : ' (기본)'}
+              </Text>
+              {keywords ? <Icon name="close-circle" size={16} color={t.sub} style={{ marginLeft: 4 }} /> : null}
+            </Pressable>
+          ))}
+        </View>
+        <View style={styles.kwAdd}>
+          <View style={{ flex: 1 }}>
+            <Field value={kwDraft} onChangeText={setKwDraft} placeholder="예: 당직, 야간, 출장" onSubmitEditing={addKeyword} returnKeyType="done" />
+          </View>
+          <Button title="추가" small variant="secondary" onPress={addKeyword} disabled={!kwDraft.trim()} style={{ marginLeft: 8 }} />
+        </View>
+        {!keywords && trip.carKeywords ? <Muted>키워드를 모두 지우면 기본 &apos;당직&apos;으로 찾습니다.</Muted> : null}
+      </Card>
+
+      {trip.hasCar && trip.segments.length ? (
+        <>
+          <SectionTitle>역까지 차</SectionTitle>
+          <Card style={{ paddingVertical: 4 }}>
+            <Muted style={{ marginTop: 10, marginBottom: 2 }}>이 구간의 타는 곳까지 차로 가서 주차하고, 그다음부터 대중교통으로 갑니다.</Muted>
+            {trip.segments.map((seg, i) => (
+              <ListRow
+                key={i}
+                icon={seg.mode === 'bus' ? 'bus-outline' : 'subway-outline'}
+                title={`${segName(seg)}까지 차`}
+                subtitle={`${i + 1}번째 구간 · ${segLine(seg)}부터 대중교통`}
+                onPress={() => set({ parkRideSegment: i })}
+                right={
+                  <Icon
+                    name={prIndex === i ? 'checkmark-circle' : 'ellipse-outline'}
+                    size={22}
+                    color={prIndex === i ? t.primary : t.border}
+                  />
+                }
+                last={i === trip.segments.length - 1}
+              />
+            ))}
+          </Card>
+        </>
+      ) : null}
+    </>
   );
 }
 
@@ -630,4 +823,12 @@ const styles = StyleSheet.create({
   modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 14, paddingBottom: 6 },
   modalClose: { minWidth: 56, minHeight: 44, justifyContent: 'center' },
   modalTitle: { fontSize: 17, fontWeight: '700' },
+  calRow: { flexDirection: 'row' },
+  calHead: { flex: 1, textAlign: 'center', fontSize: 12, fontWeight: '700', paddingVertical: 4 },
+  calCell: { flex: 1, height: 44, alignItems: 'center', justifyContent: 'center' },
+  calDay: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  legend: { flexDirection: 'row', alignItems: 'center', marginTop: 6 },
+  legendDot: { width: 10, height: 10, borderRadius: 5, marginRight: 5 },
+  kwChip: { flexDirection: 'row', alignItems: 'center', minHeight: 34, paddingHorizontal: 12, borderRadius: 17, marginRight: 8, marginBottom: 8 },
+  kwAdd: { flexDirection: 'row', alignItems: 'center' },
 });

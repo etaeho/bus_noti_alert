@@ -5,6 +5,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { CalendarCard } from '../../components/CalendarCard';
 import { HeroHeader } from '../../components/HeroHeader';
 import { Button, Card, Field, Icon, Label, ListRow, Muted, Pill, SectionTitle, ToggleRow, useTheme } from '../../components/ui';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../core/types';
@@ -176,6 +177,8 @@ export default function SettingsScreen() {
             last
           />
         </Card>
+
+        <CalendarCard />
 
         <SectionTitle>백그라운드 감시</SectionTitle>
         <Card>
