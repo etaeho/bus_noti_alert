@@ -94,7 +94,8 @@ describe('trip planner: single bus (v1 parity)', () => {
     assert.deepEqual(kinds, ['walk', 'wait', 'ride', 'walk']);
     assert.equal(plan.best!.steps[2].startAt, NOW + 600 * 1000);
     // ± = 실시간 60 + 잰 탑승 60 + 마지막 걷기 15%
-    assert.equal(plan.best!.uncertaintySec, Math.round(60 + 60 + walkWork * 0.15));
+    // 독립 오차의 제곱합 제곱근
+    assert.equal(plan.best!.uncertaintySec, Math.round(Math.hypot(60, 60, walkWork * 0.15)));
   });
 
   it('says hurry when only a brisk walk makes it', () => {

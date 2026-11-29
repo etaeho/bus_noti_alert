@@ -6,11 +6,12 @@
  *  - 첫 구간: 차편마다 지금 걸어가서 탈 수 있는지(ok / hurry / miss) — v1 planCommute 와 같은 규칙
  *  - 다음 구간: 앞 차편 하차 + 환승 걷기 + 여유 이후의 가장 이른 차편.
  *    실시간 목록(보통 다음 1~2대)에 맞는 차편이 없으면 배차 간격으로 기다림을 추정하고 "추정"으로 표시
- *  - 도착 시각 오차 범위: 단계별 오차를 더한다 (아래 UNCERTAINTY 상수)
+ *  - 도착 시각 오차 범위: 단계별 오차(아래 UNCERTAINTY 상수)를 독립으로 보고 제곱합의 제곱근으로 합친다 (learn.ts combineUncertainty)
  *  - 차로 가는 것과 비교 (v1 carSec)
  *
  * 계약: core/trip.types.ts. 반환 타입은 계약 타입을 확장(추정 여부·단계별 오차)할 뿐 바꾸지 않는다.
  */
+import { combineUncertainty } from './learn';
 import {
   BOARD_MARGIN_SEC,
   CAR_PREFERENCE_SEC,
@@ -250,7 +251,7 @@ function chainOption(input: PlanTripInput, first: Departure, walkFirst: number):
   const steps: TripStep[] = [];
   const lines: string[] = [];
   let estimated = first.source === 'estimate';
-  let unc = 0;
+  const uncParts: number[] = [];
 
   const seg0 = segs[0];
   const slack = first.inSec - walkFirst - BOARD_MARGIN_SEC;
@@ -274,7 +275,7 @@ function chainOption(input: PlanTripInput, first: Departure, walkFirst: number):
       const wUnc = w * UNCERTAINTY.walkRatio;
       if (w > 0) steps.push({ kind: 'walk', title: walkTitle('transfer', seg, trip.destination.name), startAt: t, endAt: t + w * 1000, estimated: false, uncertaintySec: Math.round(wUnc) });
       t += w * 1000;
-      unc += wUnc;
+      uncParts.push(wUnc);
       chosen = chooseNext(now, seg, data[i], t + BOARD_MARGIN_SEC * 1000);
     }
     lines.push(chosen.line);
@@ -292,7 +293,7 @@ function chainOption(input: PlanTripInput, first: Departure, walkFirst: number):
         uncertaintySec: Math.round(chosen.depUnc),
       });
     }
-    unc += chosen.depUnc;
+    uncParts.push(chosen.depUnc);
     const ride = resolveRide(seg, data[i], chosen.line);
     const rUnc = rideUncertainty(ride.sec, ride.basis);
     estimated ||= ride.basis === 'estimate';
@@ -307,7 +308,7 @@ function chainOption(input: PlanTripInput, first: Departure, walkFirst: number):
       estimated: ride.basis === 'estimate',
       uncertaintySec: Math.round(rUnc),
     });
-    unc += rUnc;
+    uncParts.push(rUnc);
     t = chosen.boardAt + ride.sec * 1000;
   }
 
@@ -316,9 +317,9 @@ function chainOption(input: PlanTripInput, first: Departure, walkFirst: number):
   const wEndUnc = wEnd * UNCERTAINTY.walkRatio;
   if (wEnd > 0) steps.push({ kind: 'walk', title: walkTitle('dest', null, trip.destination.name), startAt: t, endAt: t + wEnd * 1000, estimated: false, uncertaintySec: Math.round(wEndUnc) });
   t += wEnd * 1000;
-  unc += wEndUnc;
+  uncParts.push(wEndUnc);
 
-  return { lines, steps, leaveBy, slackSec: slack, state, arriveAt: t, uncertaintySec: Math.round(unc), estimated };
+  return { lines, steps, leaveBy, slackSec: slack, state, arriveAt: t, uncertaintySec: combineUncertainty(uncParts), estimated };
 }
 
 /** 단일 버스 구간이면 버스 탑승 시간으로 차 시간을 더 정확히 (v1 carSec 와 같은 방식) */
