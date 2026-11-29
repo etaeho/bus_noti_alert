@@ -42,9 +42,11 @@ def osm():
      node["railway"="station"]["subway"="yes"](36.25,127.25,36.45,127.50);
      node["public_transport"="station"]["subway"="yes"](36.25,127.25,36.45,127.50););
     out body;"""
-    for url in ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]:
+    hdr = {"User-Agent": "bus-alert-ci-probe/1.0", "Accept": "application/json"}
+    for url in ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter",
+                "https://maps.mail.ru/osm/tools/overpass/api/interpreter"]:
         try:
-            r = requests.post(url, data={"data": q}, timeout=90)
+            r = requests.get(url, params={"data": q}, headers=hdr, timeout=90)
             if r.ok:
                 return r.json().get("elements", [])
             print(f"   overpass {url} HTTP {r.status_code}")
@@ -78,6 +80,29 @@ def main():
     print("   ▼ OSM 기준 좌표 (subway.ts DJ1_RAW 교체용)")
     for code, n, la, lo in corrected:
         print(f"  [{code}, '{n}', {la}, {lo}],")
+
+    print("\n▶ 1-2) 버스정류장 '○○역' 좌표와 비교 (출구 앞 정류장, 보통 50~200m)")
+    if KEY:
+        import time
+        for code, n, la, lo in app_stations():
+            q = n if n.endswith("역") else n + "역"
+            try:
+                time.sleep(0.5)
+                r = requests.get("http://apis.data.go.kr/1613000/BusSttnInfoInqireService/getSttnNoList",
+                                 params={"serviceKey": KEY, "_type": "json", "cityCode": "25", "nodeNm": q, "numOfRows": 20}, timeout=20)
+                items = ((r.json().get("response", {}).get("body") or {}).get("items") or {})
+                it = items.get("item", []) if isinstance(items, dict) else []
+                it = [it] if isinstance(it, dict) else it
+                pts = [(float(x["gpslati"]), float(x["gpslong"]), x.get("nodenm")) for x in it if x.get("gpslati")]
+                if not pts:
+                    print(f"   {n}: 정류장 없음")
+                    continue
+                d = sorted(dist((la, lo), (p[0], p[1])) for p in pts)
+                cla = sum(p[0] for p in pts) / len(pts)
+                clo = sum(p[1] for p in pts) / len(pts)
+                print(f"   {n}: 정류장 {len(pts)}곳, 가장 가까운 {d[0]:.0f}m, 정류장 중심({cla:.5f},{clo:.5f}) 차이 {dist((la, lo), (cla, clo)):.0f}m")
+            except Exception as e:  # noqa: BLE001
+                print(f"   {n}: 오류 {clean(str(e))[:120]}")
 
     print("\n▶ 2) TAGO 지하철정보 API (대전 지원 여부)")
     if not KEY:
