@@ -180,14 +180,14 @@ describe('TAGO 시간표 파싱·폴백', () => {
         : { response: { header: { resultCode: '00' }, body: { items: { item: [{ depTime: '074300', endSubwayStationNm: '판암' }, { depTime: '075100', endSubwayStationNm: '판암' }] } } } };
       return new Response(JSON.stringify(body), { status: 200 });
     }) as typeof fetch;
-    const deps = await subwayDepartures('test-key', seg('시청', '대전역'), at(30, 7, 40));
+    const deps = await subwayDepartures('test-key', seg('시청', '대전역'), at(30, 7, 40), { useApi: true });
     assert.deepEqual(deps.map((d) => [d.line, d.inSec, d.source]), [['판암행', 180, 'timetable'], ['판암행', 660, 'timetable']]);
     assert.ok(calls.every((u) => u.startsWith('http://apis.data.go.kr/1613000/SubwayInfoService/')));
 
     clearSubwayCaches();
     let err: Error | null = null;
     globalThis.fetch = (async () => new Response('<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg></cmmMsgHeader></OpenAPI_ServiceResponse>', { status: 200 })) as typeof fetch;
-    const fb = await subwayDepartures('test-key', seg('시청', '대전역'), at(30, 7, 40), { onApiError: (e) => (err = e) });
+    const fb = await subwayDepartures('test-key', seg('시청', '대전역'), at(30, 7, 40), { useApi: true, onApiError: (e) => (err = e) });
     assert.ok(fb.length > 0 && fb.every((d) => d.source === 'estimate'));
     assert.ok(err);
   });
