@@ -77,6 +77,19 @@ def main() -> None:
         call(f"도착 정보 [{nid}]", f"{T}/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList",
              {"cityCode": CITY, "nodeId": nid, "numOfRows": 30})
     call("정류소 번호로 검색", f"{T}/BusSttnInfoInqireService/getSttnNoList", {"cityCode": CITY, "nodeNo": STOP_NO, "numOfRows": 5})
+    # 노선 경유 정류소 API (출근 계획: 탑승~하차 정거장 수·도로 거리 계산용) 사용 가능 여부
+    routes = call("경유 노선 [DJB8001612]", f"{T}/BusSttnInfoInqireService/getSttnThrghRouteList",
+                  {"cityCode": CITY, "nodeid": "DJB8001612", "numOfRows": 50}, quiet=True)
+    print("   경유 노선: " + ", ".join(f"{r.get('routeno')}({r.get('routeid')})" for r in routes))
+    rid = next((str(r.get("routeid")) for r in routes if str(r.get("routeno")) == "311"), None)
+    if rid:
+        st = call("311 경유 정류소", f"{T}/BusRouteInfoInqireService/getRouteAcctoThrghSttnList",
+                  {"cityCode": CITY, "routeId": rid, "numOfRows": 300}, quiet=True)
+        print(f"   311 경유 정류소 {len(st)}곳")
+        for i, x in enumerate(st):
+            if str(x.get("nodeid")) in ("DJB8001612", "DJB8001611"):
+                print("   " + " / ".join(f"{y.get('nodeord')}.{y.get('nodenm')}({y.get('nodeid')},{y.get('gpslati')},{y.get('gpslong')})" for y in st[max(0, i - 1): i + 4]))
+
     # 대전시 자체 BIS API (TAGO 대전 데이터가 비어 있을 때 대안) - BusStopID 는 nodeid 의 숫자 부분
     print(f"\n{'=' * 70}\n▶ 대전시 BIS 도착정보 (openapitraffic.daejeon.go.kr)")
     for sid in ["8001612", "8001611"]:
