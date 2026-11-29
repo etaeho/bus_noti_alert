@@ -14,8 +14,10 @@
 import { combineUncertainty } from './learn';
 import {
   BOARD_MARGIN_SEC,
+  CAR_OVERHEAD_SEC,
   CAR_PREFERENCE_SEC,
   HURRY_FACTOR,
+  ROAD_DETOUR,
   carSec,
   hhmm,
   minText,
@@ -26,6 +28,7 @@ import {
 } from './commute';
 import { distanceM } from './decide';
 import type {
+  BusLeg,
   BusSegment,
   CatchState,
   Departure,
@@ -62,13 +65,15 @@ export const PREFER_OK_WITHIN_SEC = 3 * 60;
  * 도착 시각 오차 (± 초) — 단계별로 더한다 (보수적으로 단순 합).
  *  - 차편 도착: 실시간 60초, 시간표 90초, 출처가 'estimate' 인 차편 120초,
  *    목록에 맞는 차편이 없어 배차 간격으로 추정한 기다림 = 배차 간격의 절반
- *  - 탑승 시간: 직접 잰 값(measured) 60초, 학습값(learned) 90초, 시간표 60초, 추정 = 탑승 시간의 25%
+ *  - 탑승 시간: 직접 잰 값(measured) 60초, 학습값(learned) 90초, 시간표 60초,
+ *    노선 정류소 목록으로 계산한 구간(정거장 수·도로 거리) 추정 = 탑승 시간의 15%, 직선거리 추정 = 25%
  *  - 걷기: 걷는 시간의 15% — 단, 첫 걷기는 정해진 차편 시각을 기다리므로 도착 시각에 영향이 없어 제외
  */
 export const UNCERTAINTY = {
   departure: { realtime: 60, timetable: 90, estimate: 120 } as Record<Departure['source'], number>,
   ride: { measured: 60, learned: 90, timetable: 60 } as Record<'measured' | 'learned' | 'timetable', number>,
   rideEstimateRatio: 0.25,
+  rideLegRatio: 0.15,
   walkRatio: 0.15,
 } as const;
 
@@ -164,24 +169,53 @@ export function estimateRideSec(seg: TransitSegment): number {
   return Math.round(m / ((SUBWAY_KMH * 1000) / 3600));
 }
 
-/** 차편 하나의 탑승 시간과 근거: data.rideSec → 학습 표본 중앙값 → 거리 추정 */
-export function resolveRide(seg: TransitSegment, data: SegmentData | undefined, line: string): { sec: number; basis: RideBasis } {
+/** 버스 구간에 저장된 노선 구간 (노선번호 대소문자 무시) */
+export function busLegFor(seg: TransitSegment, line: string): BusLeg | undefined {
+  if (seg.mode !== 'bus' || !seg.legs) return undefined;
+  const direct = seg.legs[line];
+  if (direct) return direct;
+  const k = Object.keys(seg.legs).find((x) => x.toUpperCase() === line.toUpperCase());
+  return k ? seg.legs[k] : undefined;
+}
+
+/** 노선 구간(정거장 수 · 도로 거리)으로 추정한 버스 탑승 시간 — 정거장 × 25초 + 도로 거리 ÷ 24km/h (v1 rideSec) */
+export function legRideSec(seg: BusSegment, leg: BusLeg): number {
+  return busRideSecV1(boardPoint(seg), alightPoint(seg), { stops: leg.stops, roadM: leg.roadM });
+}
+
+/**
+ * 차편 하나의 탑승 시간과 근거: data.rideSec → 학습 표본 중앙값 → 노선 구간(정거장·도로 거리) 추정 → 직선거리 추정.
+ * fromLeg: 노선 구간으로 추정했는지 (오차 15%, 직선거리 추정은 25%)
+ */
+export function resolveRide(
+  seg: TransitSegment,
+  data: SegmentData | undefined,
+  line: string,
+): { sec: number; basis: RideBasis; fromLeg?: boolean } {
   const given = data?.rideSec?.[line];
   if (given != null && given > 0) return { sec: Math.round(given), basis: data?.rideBasis?.[line] ?? 'learned' };
   const learned = learnedRideSec(learnedStats(seg, line));
   if (learned != null) return { sec: learned, basis: 'learned' };
+  const leg = busLegFor(seg, line);
+  if (seg.mode === 'bus' && leg && !leg.reverse && leg.stops > 0) return { sec: legRideSec(seg, leg), basis: 'estimate', fromLeg: true };
   return { sec: estimateRideSec(seg), basis: 'estimate' };
 }
 
-function rideUncertainty(sec: number, basis: RideBasis): number {
-  return basis === 'estimate' ? sec * UNCERTAINTY.rideEstimateRatio : UNCERTAINTY.ride[basis];
+function rideUncertainty(sec: number, basis: RideBasis, fromLeg?: boolean): number {
+  if (basis !== 'estimate') return UNCERTAINTY.ride[basis];
+  return sec * (fromLeg ? UNCERTAINTY.rideLegRatio : UNCERTAINTY.rideEstimateRatio);
 }
 
-/** 이 구간에서 탈 차편만 (버스는 routes 로 거름), 빠른 순 */
+/**
+ * 이 구간에서 탈 차편만 (버스는 routes 로 거름, 노선 정류소 순서로 반대 방향인 노선은 뺌), 빠른 순
+ */
 export function eligibleDepartures(seg: TransitSegment, data: SegmentData | undefined): Departure[] {
   const deps = data?.departures ?? [];
   const wanted = seg.mode === 'bus' ? new Set(seg.routes.map((r) => r.toUpperCase())) : new Set<string>();
-  return deps.filter((d) => (wanted.size ? wanted.has(d.line.toUpperCase()) : true)).sort((a, b) => a.inSec - b.inSec);
+  return deps
+    .filter((d) => (wanted.size ? wanted.has(d.line.toUpperCase()) : true))
+    .filter((d) => !busLegFor(seg, d.line)?.reverse)
+    .sort((a, b) => a.inSec - b.inSec);
 }
 
 /** 배차 간격 추정 (초): 버스 12분, 지하철은 목록 차편 간격(2개 이상) 아니면 8분 */
@@ -207,7 +241,7 @@ function walkTitle(to: 'board' | 'transfer' | 'dest', seg: TransitSegment | null
 
 function rideTitle(seg: TransitSegment, line: string): string {
   if (seg.mode === 'bus') {
-    const stops = learnedStats(seg, line)?.samples.find((s) => s.stops)?.stops;
+    const stops = learnedStats(seg, line)?.samples.find((s) => s.stops)?.stops ?? (busLegFor(seg, line)?.reverse ? undefined : busLegFor(seg, line)?.stops || undefined);
     return `${line}번 타고 ${stops ? `${stops}정거장 · ` : ''}${placeName(seg, 'alight')} 하차`;
   }
   return `${lineLabel(seg, line)}(${line}) 타고 ${placeName(seg, 'alight')} 하차`;
@@ -229,7 +263,9 @@ function chooseNext(now: number, seg: TransitSegment, data: SegmentData | undefi
   }
   const h = headwaySec(seg, deps);
   const last = deps[deps.length - 1];
-  const line = last?.line ?? (seg.mode === 'bus' ? seg.routes[0] ?? '버스' : `${placeName(seg, 'alight')} 방면`);
+  const line =
+    last?.line ??
+    (seg.mode === 'bus' ? (seg.routes.find((r) => !busLegFor(seg, r)?.reverse) ?? seg.routes[0] ?? '버스') : `${placeName(seg, 'alight')} 방면`);
   let boardAt: number;
   if (last) {
     // 마지막으로 보이는 차편 뒤로 배차 간격만큼 이어서 처음 맞는 차편
@@ -245,15 +281,12 @@ function chooseNext(now: number, seg: TransitSegment, data: SegmentData | undefi
 
 /** 첫 차편 하나에서 시작해 끝까지 이어 붙인 선택지 */
 function chainOption(input: PlanTripInput, first: Departure, walkFirst: number): PlannedOption {
-  const { now, trip, data } = input;
-  const segs = trip.segments;
-  const speed = trip.walkSpeedKmh;
+  const { now, trip } = input;
   const steps: TripStep[] = [];
-  const lines: string[] = [];
-  let estimated = first.source === 'estimate';
+  const estimated = first.source === 'estimate';
   const uncParts: number[] = [];
 
-  const seg0 = segs[0];
+  const seg0 = trip.segments[0];
   const slack = first.inSec - walkFirst - BOARD_MARGIN_SEC;
   const hurryWalk = Math.round(walkFirst / HURRY_FACTOR);
   const state: CatchState = slack >= 0 ? 'ok' : first.inSec - hurryWalk - BOARD_MARGIN_SEC >= 0 ? 'hurry' : 'miss';
@@ -264,12 +297,38 @@ function chainOption(input: PlanTripInput, first: Departure, walkFirst: number):
   if (walkUsed > 0) {
     steps.push({ kind: 'walk', title: walkTitle('board', seg0, trip.destination.name), startAt: now, endAt: now + walkUsed * 1000, estimated: false, uncertaintySec: 0 });
   }
-  let t = now + walkUsed * 1000;
-  let chosen: Chosen = { line: first.line, boardAt: now + first.inSec * 1000, estimated: first.source === 'estimate', depUnc: UNCERTAINTY.departure[first.source] };
+  const chosen: Chosen = { line: first.line, boardAt: now + first.inSec * 1000, estimated: first.source === 'estimate', depUnc: UNCERTAINTY.departure[first.source] };
+  const rest = chainRest(input, { startIdx: 0, t: now + walkUsed * 1000, chosen, steps, uncParts, estimated });
+  return { lines: rest.lines, steps, leaveBy, slackSec: slack, state, arriveAt: rest.arriveAt, uncertaintySec: combineUncertainty(uncParts), estimated: rest.estimated };
+}
 
-  for (let i = 0; i < segs.length; i++) {
+interface ChainStart {
+  /** 이 구간부터 탄다 (앞 구간은 건너뜀 — 역까지 차) */
+  startIdx: number;
+  /** 첫 탑승지에 도착한 시각 */
+  t: number;
+  /** 첫 탑승 구간에서 고른 차편 */
+  chosen: Chosen;
+  /** 앞에 쌓인 단계·오차 (이어서 채움) */
+  steps: TripStep[];
+  uncParts: number[];
+  estimated: boolean;
+}
+
+/** startIdx 구간의 차편(chosen)부터 끝까지: 기다림 → 탑승 → 환승 걷기 → 다음 차편 … → 도착지까지 걷기 */
+function chainRest(input: PlanTripInput, start: ChainStart): { lines: string[]; arriveAt: number; estimated: boolean } {
+  const { now, trip, data } = input;
+  const segs = trip.segments;
+  const speed = trip.walkSpeedKmh;
+  const { steps, uncParts } = start;
+  const lines: string[] = [];
+  let estimated = start.estimated;
+  let t = start.t;
+  let chosen = start.chosen;
+
+  for (let i = start.startIdx; i < segs.length; i++) {
     const seg = segs[i];
-    if (i > 0) {
+    if (i > start.startIdx) {
       const prev = segs[i - 1];
       const w = walkSecBetween(alightPoint(prev, trip.destination), boardPoint(seg, trip.destination), speed) + walkIntoSec(prev) + walkIntoSec(seg);
       const wUnc = w * UNCERTAINTY.walkRatio;
@@ -295,7 +354,7 @@ function chainOption(input: PlanTripInput, first: Departure, walkFirst: number):
     }
     uncParts.push(chosen.depUnc);
     const ride = resolveRide(seg, data[i], chosen.line);
-    const rUnc = rideUncertainty(ride.sec, ride.basis);
+    const rUnc = rideUncertainty(ride.sec, ride.basis, ride.fromLeg);
     estimated ||= ride.basis === 'estimate';
     steps.push({
       kind: 'ride',
@@ -319,7 +378,7 @@ function chainOption(input: PlanTripInput, first: Departure, walkFirst: number):
   t += wEnd * 1000;
   uncParts.push(wEndUnc);
 
-  return { lines, steps, leaveBy, slackSec: slack, state, arriveAt: t, uncertaintySec: combineUncertainty(uncParts), estimated };
+  return { lines, arriveAt: t, estimated };
 }
 
 /** 단일 버스 구간이면 버스 탑승 시간으로 차 시간을 더 정확히 (v1 carSec 와 같은 방식) */
@@ -336,6 +395,166 @@ function carLegs(trip: Trip, data: SegmentData[]): RouteLeg[] {
     legs.push({ stops, roadM: 0, rideSec: sec });
   }
   return legs;
+}
+
+/**
+ * 출발지 → (구간 0..upto-1 의 길을 따라) → to 까지 도로 거리 근사 (m).
+ * 노선 구간(roadM)을 아는 버스 구간이 하나라도 있을 때만 값을 준다 (나머지 길은 직선 × 1.35).
+ */
+export function pathRoadM(from: LatLng, trip: Trip, upto: number, to: LatLng): number | null {
+  const road = (a: LatLng, b: LatLng) => distanceM(a.latitude, a.longitude, b.latitude, b.longitude) * ROAD_DETOUR;
+  let used = false;
+  let m = 0;
+  let at = from;
+  for (let i = 0; i < Math.min(upto, trip.segments.length); i++) {
+    const seg = trip.segments[i];
+    const b = boardPoint(seg, at);
+    const a = alightPoint(seg, b);
+    m += road(at, b);
+    const known =
+      seg.mode === 'bus'
+        ? Object.values(seg.legs ?? {})
+            .filter((l) => !l.reverse && l.roadM > 0)
+            .map((l) => l.roadM)
+        : [];
+    if (known.length) {
+      m += Math.min(...known);
+      used = true;
+    } else m += road(b, a);
+    at = a;
+  }
+  m += road(at, to);
+  return used ? Math.round(m) : null;
+}
+
+/**
+ * 차로 from → to (초, 출발 준비·주차 6분 포함). upto = 지나는 구간 수 (도착지까지면 segments.length).
+ * 직선거리 추정, 버스로 잰 시간(단일 버스 구간), 노선 도로 거리 중 가장 짧은 값 (v1 carSec).
+ */
+export function carEstimateSec(from: LatLng, to: LatLng, trip: Trip, data: SegmentData[], upto = trip.segments.length): number {
+  const legs: RouteLeg[] = upto >= trip.segments.length ? carLegs(trip, data) : [];
+  const road = pathRoadM(from, trip, upto, to);
+  if (road != null) legs.push({ stops: 0, roadM: road });
+  return carSec(from, to, legs);
+}
+
+/** 차 이동 시간 오차 (± 초): 운전 시간의 20% (교통 상황 · 추정), 최소 2분 */
+export const DRIVE_UNCERTAINTY_RATIO = 0.2;
+/** 역까지 차: 주차(또는 내려 주기) 후 탑승지까지 초 */
+export const PARK_RIDE_SEC = 4 * 60;
+
+function driveUnc(sec: number): number {
+  return Math.max(120, Math.max(0, sec - CAR_OVERHEAD_SEC) * DRIVE_UNCERTAINTY_RATIO);
+}
+
+/** 차로 출발지(지금 위치) → 도착지 */
+export function planCar(input: PlanTripInput): PlannedTrip {
+  const { now, from, trip, data } = input;
+  const sec = carEstimateSec(from, trip.destination, trip, data);
+  const arriveAt = now + sec * 1000;
+  const unc = Math.round(driveUnc(sec));
+  const step: TripStep = {
+    kind: 'drive',
+    title: `차로 ${trip.destination.name}까지 (추정)`,
+    startAt: now,
+    endAt: arriveAt,
+    estimated: true,
+    uncertaintySec: unc,
+  };
+  const option: PlannedOption = {
+    lines: [],
+    steps: [step],
+    leaveBy: now,
+    slackSec: 0,
+    state: 'ok',
+    arriveAt,
+    uncertaintySec: unc,
+    estimated: true,
+  };
+  return {
+    at: now,
+    tripId: trip.id,
+    options: [option],
+    best: option,
+    car: { sec, arriveAt },
+    recommend: 'car',
+    headline: `차로 가세요 · ${hhmm(arriveAt)} 도착 (${plusMinus(unc)})`,
+    detail: `차로 ${minText(sec)} (출발 준비·주차 포함, 교통 상황에 따라 달라요)`,
+  };
+}
+
+/** 역까지 차로 갈 구간 번호: parkRideSegment → 첫 지하철 구간 → 마지막 구간. 구간이 없으면 -1 */
+export function parkRideIndex(trip: Trip): number {
+  const n = trip.segments.length;
+  if (!n) return -1;
+  const k = trip.parkRideSegment;
+  if (k != null && Number.isInteger(k) && k >= 0 && k < n) return k;
+  const sub = trip.segments.findIndex((s) => s.mode === 'subway');
+  return sub >= 0 ? sub : n - 1;
+}
+
+/**
+ * 역까지 차: 지금 위치 → (차) → k 구간 탑승지 + 주차 4분 → k 구간부터 대중교통 (앞 구간은 건너뜀).
+ * 구간이 없으면 null.
+ */
+export function planParkRide(input: PlanTripInput): PlannedTrip | null {
+  const { now, from, trip, data } = input;
+  const k = parkRideIndex(trip);
+  if (k < 0) return null;
+  const segs = trip.segments;
+  const seg = segs[k];
+  const board = boardPoint(seg, from);
+  const drive = carEstimateSec(from, board, trip, data, k);
+  const dUnc = driveUnc(drive);
+  const park = PARK_RIDE_SEC + walkIntoSec(seg);
+  const readyAt = now + (drive + park) * 1000;
+  const needAt = readyAt + BOARD_MARGIN_SEC * 1000;
+  const where = seg.mode === 'bus' ? `${placeName(seg, 'board')} 정류장` : placeName(seg, 'board');
+
+  // 탈 수 있는 차편 최대 2개 + 맞는 차편이 없으면 배차 간격 추정
+  const deps = eligibleDepartures(seg, data[k]).filter((d) => now + d.inSec * 1000 >= needAt);
+  const starts: Chosen[] = deps.slice(0, 2).map((d) => ({
+    line: d.line,
+    boardAt: now + d.inSec * 1000,
+    estimated: d.source === 'estimate',
+    depUnc: UNCERTAINTY.departure[d.source],
+  }));
+  if (!starts.length) starts.push(chooseNext(now, seg, data[k], needAt));
+
+  const options: PlannedOption[] = starts.map((chosen) => {
+    const slack = (chosen.boardAt - needAt) / 1000;
+    const steps: TripStep[] = [
+      { kind: 'drive', title: `차로 ${where}까지 (추정)`, startAt: now, endAt: now + drive * 1000, estimated: true, uncertaintySec: Math.round(dUnc) },
+      { kind: 'walk', title: `주차 후 ${where}로`, startAt: now + drive * 1000, endAt: readyAt, estimated: false, uncertaintySec: 0 },
+    ];
+    // 운전이 늦어져 차편을 놓칠 수 있을 때만 운전 오차를 도착 오차에 넣음
+    const uncParts: number[] = slack < dUnc ? [dUnc] : [];
+    const rest = chainRest(input, { startIdx: k, t: readyAt, chosen, steps, uncParts, estimated: true });
+    const lines = [...segs.slice(0, k).map(() => ''), ...rest.lines];
+    return {
+      lines,
+      steps,
+      leaveBy: now + Math.max(0, slack) * 1000,
+      slackSec: Math.round(slack),
+      state: 'ok' as const,
+      arriveAt: rest.arriveAt,
+      uncertaintySec: combineUncertainty(uncParts),
+      estimated: true,
+    };
+  });
+  options.sort((a, b) => a.arriveAt - b.arriveAt);
+  const best = options[0] ?? null;
+  const label = best
+    ? best.lines
+        .map((l, i) => (i < k ? '' : lineLabel(segs[i], l)))
+        .filter(Boolean)
+        .join(' → ')
+    : '';
+  const headline = best ? `${where}까지 차로 · ${label} · ${hhmm(best.arriveAt)} 도착 (${plusMinus(best.uncertaintySec)})` : '';
+  const detail = best
+    ? [`${where}까지 차로 ${minText(drive)} + 주차 ${minText(PARK_RIDE_SEC)}`, ...best.steps.map(stepLine), '※ 운전 시간은 추정이에요'].join('\n')
+    : '';
+  return { at: now, tripId: trip.id, options, best, car: null, recommend: 'transit', headline, detail };
 }
 
 function plusMinus(sec: number): string {
@@ -372,7 +591,7 @@ export function planTrip(input: PlanTripInput): PlannedTrip {
 
   const car = trip.hasCar
     ? (() => {
-        const sec = carSec(from, trip.destination, carLegs(trip, data));
+        const sec = carEstimateSec(from, trip.destination, trip, data);
         return { sec, arriveAt: now + sec * 1000 };
       })()
     : null;

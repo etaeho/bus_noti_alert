@@ -6,13 +6,14 @@
  *  - busSegmentData / subwayLearnedOverride: planner 에 넘길 SegmentData 조립
  *  - learnFromMeasured: 실시간으로 잰 탑승 시간을 학습 표본으로 (노선별 10분에 1개)
  *  - walkSpeedFromExit: 출발지를 벗어난 위치·시각 → 첫 탑승지 도착까지로 걷는 속도 측정
+ *  - busLegFromRouteStops / legsToFetch: 노선 정류소 목록 → 탑승~하차 구간 (방향 확인 포함)
  */
-import { measureRide, type RouteLeg } from './commute';
+import { legFromRouteStops, measureRide, type RouteLeg } from './commute';
 import { distanceM } from './decide';
 import { addRideSample, analyzeWalkTrack, estimateRide, type TrackPoint } from './learn';
 import { getActiveWindow } from './schedule';
 import { departuresFromArrivals } from './trip';
-import type { BusSegment, LatLng, RideStats, SegmentData, SubwaySegment, Trip } from './trip.types';
+import type { BusLeg, BusSegment, LatLng, RideStats, SegmentData, SubwaySegment, Trip } from './trip.types';
 import type { TimeOfDay, UnifiedArrival, Weekday } from './types';
 
 export const DEFAULT_WALK_KMH = 4.5;
@@ -250,4 +251,38 @@ export function walkSpeedFromExit(track: TrackPoint[], board: LatLng): number | 
   }
   const kmh = ((straight * WALK_DETOUR) / 1000) / (elapsedMs / 3_600_000);
   return kmh >= 2.5 && kmh <= 7 ? kmh : null;
+}
+
+// ───────────────────────── 노선 정류소 목록 → 구간 ─────────────────────────
+
+export interface RouteStopPoint {
+  nodeId: string;
+  ord: number;
+  latitude?: number;
+  longitude?: number;
+}
+
+/**
+ * 노선 정류소 목록으로 탑승~하차 구간. 두 정류장이 모두 있는데 하차가 탑승보다 앞에만 있으면
+ * 이 정류장에서 반대 방향으로 가는 노선 → { reverse: true }. 탑승 정류장이 목록에 없으면 null (모름).
+ */
+export function busLegFromRouteStops(stops: RouteStopPoint[], boardId: string, alightId: string): BusLeg | null {
+  if (!stops.length || !boardId || !alightId) return null;
+  const leg = legFromRouteStops(stops, boardId, alightId);
+  if (leg && leg.stops > 0) return { stops: leg.stops, roadM: leg.roadM };
+  const hasBoard = stops.some((s) => s.nodeId === boardId);
+  const hasAlight = stops.some((s) => s.nodeId === alightId);
+  if (hasBoard && hasAlight) return { stops: 0, roadM: 0, reverse: true };
+  return null;
+}
+
+/** 버스 구간에서 구간(legs)을 아직 모르는 노선: 지정 노선 + 지금 도착정보에 보이는 노선 (대소문자 무시, 중복 없음) */
+export function legsToFetch(seg: BusSegment, data?: SegmentData): string[] {
+  const known = new Set(Object.keys(seg.legs ?? {}).map(up));
+  const out = new Map<string, string>();
+  for (const r of [...seg.routes, ...(data?.departures ?? []).map((d) => d.line)]) {
+    const k = up(r);
+    if (k && !known.has(k) && !out.has(k)) out.set(k, r.trim());
+  }
+  return [...out.values()];
 }

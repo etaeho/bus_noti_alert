@@ -975,3 +975,72 @@ export async function stopRoutes(serviceKey: string, stop: StopCandidate): Promi
   });
   return [...new Set(arr.map((a) => a.routeNo))].sort(routeSort);
 }
+
+// ───────────────────────────── 노선 경유 정류소 ─────────────────────────────
+
+export interface RouteStop {
+  nodeId: string;
+  ord: number;
+  name: string;
+  latitude?: number;
+  longitude?: number;
+}
+
+const ROUTE_CACHE_MS = 24 * 3600_000;
+const routeStopsCache = new Map<string, { at: number; stops: RouteStop[] }>();
+const stopRouteIdsCache = new Map<string, { at: number; items: { routeId: string; routeNo: string }[] }>();
+
+async function tagoStopRouteIds(key: string, city: string, nodeId: string): Promise<{ routeId: string; routeNo: string }[]> {
+  const ck = `${city}:${nodeId}`;
+  const hit = stopRouteIdsCache.get(ck);
+  if (hit && Date.now() - hit.at < ROUTE_CACHE_MS) return hit.items;
+  const items = await tagoItems(
+    buildUrl(TAGO_STOP_ROUTES_URL, { serviceKey: key, cityCode: city, nodeid: nodeId, numOfRows: 80, pageNo: 1, _type: 'json' }),
+    'low',
+  );
+  const list = items.map((it) => ({ routeId: str(it.routeid), routeNo: str(it.routeno) })).filter((x) => x.routeId && x.routeNo);
+  stopRouteIdsCache.set(ck, { at: Date.now(), items: list });
+  return list;
+}
+
+async function tagoRouteStopList(key: string, city: string, routeId: string): Promise<RouteStop[]> {
+  const ck = `${city}:${routeId}`;
+  const hit = routeStopsCache.get(ck);
+  if (hit && Date.now() - hit.at < ROUTE_CACHE_MS) return hit.stops;
+  const items = await tagoItems(
+    buildUrl(TAGO_ROUTE_STOPS_URL, { serviceKey: key, cityCode: city, routeId, numOfRows: 500, pageNo: 1, _type: 'json' }),
+    'low',
+  );
+  const stops = items
+    .map((it) => ({
+      nodeId: str(it.nodeid),
+      ord: Number(it.nodeord),
+      name: str(it.nodenm),
+      latitude: num(it.gpslati),
+      longitude: num(it.gpslong),
+    }))
+    .filter((s) => s.nodeId && Number.isFinite(s.ord))
+    .sort((a, b) => a.ord - b.ord);
+  routeStopsCache.set(ck, { at: Date.now(), stops });
+  return stops;
+}
+
+/**
+ * 노선 경유 정류소 목록 (TAGO 권역만, 그 밖은 []).
+ * 정류장 경유노선(getSttnThrghRouteList)으로 routeNo 의 routeid 를 찾고(같은 번호가 여럿이면 이 정류장을 지나는 것),
+ * 버스노선정보(getRouteAcctoThrghSttnList)로 정류소 목록을 가져온다. routeid 마다 24시간 메모리 캐시, 낮은 우선순위.
+ */
+export async function routeStops(serviceKey: string, stop: StopCandidate, routeNo: string): Promise<RouteStop[]> {
+  if (isGbisRegion(stop.region) || stop.region === 'seoul' || !stop.stationId || !routeNo.trim()) return [];
+  const key = requireKey(serviceKey);
+  const city = stop.cityCode || TAGO_CITY_CODES[stop.region] || '25';
+  const want = routeNo.trim().toUpperCase();
+  const ids = (await tagoStopRouteIds(key, city, stop.stationId)).filter((x) => x.routeNo.toUpperCase() === want);
+  let first: RouteStop[] | null = null;
+  for (const { routeId } of ids) {
+    const stops = await tagoRouteStopList(key, city, routeId);
+    if (stops.some((s) => s.nodeId === stop.stationId)) return stops;
+    first ??= stops;
+  }
+  return first ?? [];
+}

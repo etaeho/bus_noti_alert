@@ -47,6 +47,17 @@ export interface RideStats {
   samples: RideSample[];
 }
 
+/**
+ * 노선 경유 정류소 목록으로 계산한 탑승~하차 구간 (v2.1, 서비스가 노선마다 한 번 계산해 저장)
+ *  - stops: 지나는 정거장 수, roadM: 정류장 좌표를 이은 도로 거리 근사 (m, 모르면 0)
+ *  - reverse: 이 정류장에서 이 노선은 반대 방향으로 감 (하차 정류장이 탑승 정류장보다 앞) → 타지 않음
+ */
+export interface BusLeg {
+  stops: number;
+  roadM: number;
+  reverse?: boolean;
+}
+
 export interface BusSegment {
   mode: 'bus';
   board: StopCandidate;
@@ -55,6 +66,8 @@ export interface BusSegment {
   routes: string[];
   /** 노선번호 → 학습한 탑승 시간 */
   learned?: Record<string, RideStats>;
+  /** 노선번호 → 노선 정류소 목록으로 계산한 구간 (v2.1) */
+  legs?: Record<string, BusLeg>;
 }
 
 export interface SubwaySegment {
@@ -138,7 +151,8 @@ export interface SegmentData {
   rideBasis?: Record<string, 'measured' | 'learned' | 'timetable' | 'estimate'>;
 }
 
-export type StepKind = 'walk' | 'wait' | 'ride';
+/** 'drive': 차로 이동 (v2.1 — 차 / 역까지 차) */
+export type StepKind = 'walk' | 'wait' | 'ride' | 'drive';
 
 export interface PlanStep {
   kind: StepKind;
