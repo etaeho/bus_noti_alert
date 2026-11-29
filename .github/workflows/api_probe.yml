@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'tools/api_probe.py'
+      - 'tools/subway_probe.py'
       - '.github/workflows/api_probe.yml'
   workflow_dispatch:
 
@@ -21,3 +22,7 @@ jobs:
         env:
           DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
         run: python tools/api_probe.py
+      - name: 대전 1호선 좌표 · 지하철 API 검증
+        env:
+          DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
+        run: python tools/subway_probe.py
