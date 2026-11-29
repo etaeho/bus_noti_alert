@@ -17,14 +17,22 @@ import { Platform } from 'react-native';
 import { COMMUTE_GEOFENCE_TASK, handleCommuteExit } from './commute';
 import { runMonitorTick } from './monitor';
 import { getAlarms, getRide, getServiceMode, setServiceMode } from './storage';
+import { TRIP_GEOFENCE_TASK, handleTripExit, noteTripWalkPositions } from './trips';
 
 export const LOCATION_TASK = 'bus-alert-location-task';
 export const BG_TASK = 'bus-alert-background-task';
 
 type ServiceMode = 'off' | 'watch' | 'ride';
 
-TaskManager.defineTask(LOCATION_TASK, async ({ error }) => {
+TaskManager.defineTask(LOCATION_TASK, async ({ data, error }) => {
   if (error) return;
+  // 출발지를 벗어난 뒤 첫 탑승지까지 걷는 속도 보정용 (기록 중인 경로가 없으면 바로 끝남)
+  const locs = (data as { locations?: Location.LocationObject[] } | undefined)?.locations ?? [];
+  if (locs.length) {
+    await noteTripWalkPositions(
+      locs.map((l) => ({ latitude: l.coords.latitude, longitude: l.coords.longitude, at: l.timestamp, accuracy: l.coords.accuracy })),
+    ).catch(() => {});
+  }
   await runMonitorTick({ source: 'location' });
   await ensureMonitoring({ allowStart: false });
 });
@@ -39,12 +47,21 @@ TaskManager.defineTask(BG_TASK, async () => {
   }
 });
 
-// 집 반경을 벗어나면 출근길 판단 알림
+// v1: 집 반경을 벗어나면 출근길 판단 알림 — 더 이상 등록하지 않음 (예전에 등록된 지오펜스 이벤트가 와도 안전하게 정의만 유지)
 TaskManager.defineTask(COMMUTE_GEOFENCE_TASK, async ({ data, error }) => {
   if (error || !data) return;
   const { eventType, region } = data as { eventType: Location.GeofencingEventType; region: Location.LocationRegion };
   if (eventType === Location.GeofencingEventType.Exit && region?.identifier) {
     await handleCommuteExit(region.identifier);
+  }
+});
+
+// v2: 경로별 출발지(집·회사·헬스장·학원 …) 반경을 벗어나면 그 경로 안내 알림
+TaskManager.defineTask(TRIP_GEOFENCE_TASK, async ({ data, error }) => {
+  if (error || !data) return;
+  const { eventType, region } = data as { eventType: Location.GeofencingEventType; region: Location.LocationRegion };
+  if (eventType === Location.GeofencingEventType.Exit && region?.identifier) {
+    await handleTripExit(region.identifier);
   }
 });
 

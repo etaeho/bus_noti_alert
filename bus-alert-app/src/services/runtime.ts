@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { ensureMonitoring, registerBackgroundTask, type MonitoringStatus } from './background';
-import { syncCommuteGeofences } from './commute';
 import { runMonitorTick } from './monitor';
 import { ensureNotificationPermission, rescheduleReminders, setupNotificationChannels } from './notify';
 import { getAlarms } from './storage';
+import { syncTripGeofences } from './trips';
 
 type Listener = (s: MonitoringStatus) => void;
 const listeners = new Set<Listener>();
@@ -41,7 +41,7 @@ export function useMonitorRuntime(): void {
       await ensureNotificationPermission().catch(() => false);
       await registerBackgroundTask();
       await applyMonitoringChanges().catch(() => {});
-      await syncCommuteGeofences();
+      await syncTripGeofences();
     })();
     const start = () => {
       if (!timer) timer = setInterval(() => void runMonitorTick({ source: 'foreground' }), 10_000);

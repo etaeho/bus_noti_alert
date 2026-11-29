@@ -11,6 +11,7 @@ import { planCommute, type CommutePlan, type CommuteProfile, type LatLng } from 
 import { getActiveWindow } from '../core/schedule';
 import type { StopCandidate, UnifiedArrival } from '../core/types';
 import { CHANNEL_BUS, deliver } from './notify';
+import { syncTripGeofences } from './trips';
 import {
   appendLog,
   getApiKey,
@@ -49,31 +50,12 @@ function dayKey(d = new Date()): string {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
-/** 켜진 출퇴근의 집 반경을 지오펜스로 (위치 "항상 허용"이 있어야 동작) */
+/**
+ * v1 호환: 지오펜스는 이제 v2 경로(출발지별)로 등록한다 — v1 태스크는 멈추고 syncTripGeofences 로 넘김.
+ * (v1 출퇴근 설정 화면이 아직 이 함수를 부른다)
+ */
 export async function syncCommuteGeofences(): Promise<void> {
-  try {
-    const list = (await getCommutes()).filter((c) => c.enabled && c.home.latitude && c.home.longitude);
-    const started = await Location.hasStartedGeofencingAsync(COMMUTE_GEOFENCE_TASK).catch(() => false);
-    if (!list.length) {
-      if (started) await Location.stopGeofencingAsync(COMMUTE_GEOFENCE_TASK);
-      return;
-    }
-    const bg = await Location.getBackgroundPermissionsAsync();
-    if (!bg.granted) return;
-    await Location.startGeofencingAsync(
-      COMMUTE_GEOFENCE_TASK,
-      list.map((c) => ({
-        identifier: c.id,
-        latitude: c.home.latitude,
-        longitude: c.home.longitude,
-        radius: Math.max(100, c.homeRadiusM || 150),
-        notifyOnEnter: false,
-        notifyOnExit: true,
-      })),
-    );
-  } catch (e) {
-    await appendLog(`지오펜스 등록 실패: ${(e as Error).message}`).catch(() => {});
-  }
+  await syncTripGeofences();
 }
 
 /** 집 반경을 벗어났을 때 */
