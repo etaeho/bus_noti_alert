@@ -2,9 +2,14 @@
  * 백그라운드 실행 구성
  *
  * 1) 위치 업데이트 태스크 (주 엔진)
- *    - Android: 포그라운드 서비스("버스 알림 감시 중" 상시 알림)로 앱이 꺼져도 30초마다 깨어남
+ *    - Android: 포그라운드 서비스(상시 알림)로 앱이 꺼져도 깨어남
  *    - iOS: 백그라운드 위치 모드로 실행 유지
- *    위치가 들어올 때마다 감시 틱(승차 알림 · 하차 알림 도착정보 조회)을 실행한다. 위치 값 자체는 쓰지 않는다.
+ *    모드: 'ride'(하차 알림 진행 중, 15초 · 우선) > 'trip'(출발 알림을 켠 출퇴근 경로가 있음, 30초) > 'off'
+ *    위치가 들어올 때마다 감시 틱(하차 알림 · 출발 알림)을 실행한다. 위치는 "출발지에 있는지" 판단에만 쓰고 저장하지 않는다
+ *    (출발지를 벗어난 뒤 걷는 속도 보정용 기록은 탑승지 도착 · 20분 뒤 지움).
+ *    'trip' 모드의 틱은 경로 시간대 안에서만 일한다 (시간대 밖에는 저장소만 읽고 끝). Android 는 백그라운드에서
+ *    포그라운드 서비스를 새로 시작할 수 없어서, 시간대 밖이라고 서비스를 멈추면 다음 시간대에 다시 켤 수 없다 →
+ *    출발 알림을 켠 경로가 있는 동안 서비스를 유지한다 (예전 시간대 버스 알림의 'watch' 모드와 같은 방식).
  * 2) BackgroundTask (최소 15분): 위 둘이 OS 에 의해 중단됐을 때의 보조 수단
  *
  * 이 파일은 앱 진입점(index.ts)에서 가장 먼저 import 되어야 한다 (TaskManager.defineTask 는 전역 스코프 필수).
@@ -14,26 +19,26 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
+import { departAlertOn, tripServiceWanted } from '../core/depart';
 import { COMMUTE_GEOFENCE_TASK, handleCommuteExit } from './commute';
 import { runMonitorTick } from './monitor';
-import { getAlarms, getRide, getServiceMode, setServiceMode } from './storage';
-import { TRIP_GEOFENCE_TASK, handleTripExit, noteTripWalkPositions } from './trips';
+import { getRide, getServiceMode, setServiceMode } from './storage';
+import { TRIP_GEOFENCE_TASK, getTrips, handleTripExit, noteTripWalkPositions } from './trips';
 
 export const LOCATION_TASK = 'bus-alert-location-task';
 export const BG_TASK = 'bus-alert-background-task';
 
-type ServiceMode = 'off' | 'watch' | 'ride';
+/** 'watch' 는 예전 시간대 버스 알림 모드 (저장값에 남아 있을 수 있음 → 다음 ensureMonitoring 에서 바뀜) */
+type ServiceMode = 'off' | 'trip' | 'ride';
 
 TaskManager.defineTask(LOCATION_TASK, async ({ data, error }) => {
   if (error) return;
   // 출발지를 벗어난 뒤 첫 탑승지까지 걷는 속도 보정용 (기록 중인 경로가 없으면 바로 끝남)
   const locs = (data as { locations?: Location.LocationObject[] } | undefined)?.locations ?? [];
-  if (locs.length) {
-    await noteTripWalkPositions(
-      locs.map((l) => ({ latitude: l.coords.latitude, longitude: l.coords.longitude, at: l.timestamp, accuracy: l.coords.accuracy })),
-    ).catch(() => {});
-  }
-  await runMonitorTick({ source: 'location' });
+  const points = locs.map((l) => ({ latitude: l.coords.latitude, longitude: l.coords.longitude, at: l.timestamp, accuracy: l.coords.accuracy }));
+  if (points.length) await noteTripWalkPositions(points).catch(() => {});
+  const here = points.reduce<(typeof points)[number] | null>((a, p) => (!a || p.at > a.at ? p : a), null);
+  await runMonitorTick({ source: 'location', here });
   await ensureMonitoring({ allowStart: false });
 });
 
@@ -65,11 +70,14 @@ TaskManager.defineTask(TRIP_GEOFENCE_TASK, async ({ data, error }) => {
   }
 });
 
+/** ride > trip (출발 알림을 켠 경로가 있음 — 시간대 안 · 10분 전이면 지금 바로 필요) > off */
 async function desiredMode(): Promise<ServiceMode> {
   const ride = await getRide();
   if (ride?.active) return 'ride';
-  const alarms = await getAlarms();
-  return alarms.some((a) => a.enabled) ? 'watch' : 'off';
+  const trips = await getTrips().catch(() => []);
+  if (tripServiceWanted(trips, Date.now())) return 'trip';
+  // 시간대 밖이어도 유지 (백그라운드에서 다시 시작할 수 없음)
+  return trips.some(departAlertOn) ? 'trip' : 'off';
 }
 
 function locationOptions(mode: Exclude<ServiceMode, 'off'>): Location.LocationTaskOptions {
@@ -82,10 +90,8 @@ function locationOptions(mode: Exclude<ServiceMode, 'off'>): Location.LocationTa
     showsBackgroundLocationIndicator: true,
     activityType: ride ? Location.ActivityType.AutomotiveNavigation : Location.ActivityType.Other,
     foregroundService: {
-      notificationTitle: ride ? '🚏 하차 알림 진행 중' : '🚌 버스 알림 감시 중',
-      notificationBody: ride
-        ? '내 버스가 내릴 정류장에 가까워지면 알려드립니다.'
-        : '설정한 시간대에 버스 도착 정보를 확인합니다.',
+      notificationTitle: ride ? '🚏 하차 알림 진행 중' : '🚶 출퇴근 안내 중',
+      notificationBody: ride ? '내 버스가 내릴 정류장에 가까워지면 알려드립니다.' : '출발할 때를 알려 드려요',
       notificationColor: '#1E6FD9',
       killServiceOnDestroy: false,
     },
@@ -99,7 +105,7 @@ export interface MonitoringStatus {
 }
 
 /**
- * 현재 설정(알림/하차)에 맞게 백그라운드 서비스를 켜고/끄고/재구성한다.
+ * 현재 설정(출발 알림 경로/하차)에 맞게 백그라운드 서비스를 켜고/끄고/재구성한다.
  * Android 는 백그라운드에서 포그라운드 서비스를 새로 시작할 수 없으므로
  * 백그라운드 호출(allowStart=false)에서는 "끄기"만 수행한다.
  */
@@ -121,7 +127,7 @@ export async function ensureMonitoring({ allowStart }: { allowStart: boolean }):
 
   if (started && currentMode === mode) return { mode, running: true };
   if (!allowStart) {
-    // 하차 모드 → 감시 모드 다운그레이드는 다음에 앱이 열릴 때 적용
+    // 백그라운드에서는 서비스를 새로 시작할 수 없음 → 하차 → 출퇴근 모드 변경은 다음에 앱이 열릴 때 적용
     return { mode, running: started };
   }
 
@@ -131,7 +137,7 @@ export async function ensureMonitoring({ allowStart }: { allowStart: boolean }):
     return {
       mode,
       running: false,
-      notice: '백그라운드 위치 권한("항상 허용")이 없어 앱이 열려 있을 때만 감시합니다.',
+      notice: '위치 "항상 허용"이 없어 앱이 열려 있을 때만 출발·하차 알림을 확인합니다.',
     };
   }
 
@@ -159,4 +165,14 @@ export async function requestLocationPermissions(): Promise<{ foreground: boolea
   if (!fg.granted) return { foreground: false, background: false };
   const bg = await Location.requestBackgroundPermissionsAsync();
   return { foreground: true, background: bg.granted };
+}
+
+/** 예전 시간대 버스 알림('watch' 모드)으로 돌던 위치 서비스를 멈춘다 (하차 알림 중이면 그대로). 멈췄으면 true */
+export async function stopLegacyWatchService(): Promise<boolean> {
+  if ((await getServiceMode()) !== 'watch') return false;
+  if ((await getRide())?.active) return false;
+  const started = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false);
+  if (started) await Location.stopLocationUpdatesAsync(LOCATION_TASK).catch(() => {});
+  await setServiceMode('off');
+  return started;
 }

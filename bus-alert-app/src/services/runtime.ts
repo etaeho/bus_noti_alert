@@ -2,23 +2,27 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { ensureMonitoring, registerBackgroundTask, type MonitoringStatus } from './background';
+import { migrateLegacyAlarms } from './legacy';
 import { runMonitorTick } from './monitor';
-import { ensureNotificationPermission, rescheduleReminders, setupNotificationChannels } from './notify';
-import { getAlarms } from './storage';
+import { ensureNotificationPermission, setupNotificationChannels } from './notify';
 import { syncTripGeofences } from './trips';
 
 type Listener = (s: MonitoringStatus) => void;
 const listeners = new Set<Listener>();
 let lastStatus: MonitoringStatus = { mode: 'off', running: false };
 
-/** 알림/하차 설정이 바뀐 뒤 반드시 호출: 서비스 재구성 + 예약 안내 알림 갱신 + 즉시 1틱 */
+/** 출퇴근 경로 · 하차 설정이 바뀐 뒤 반드시 호출: 서비스 재구성 + 즉시 1틱 */
 export async function applyMonitoringChanges(): Promise<MonitoringStatus> {
   const status = await ensureMonitoring({ allowStart: true });
   lastStatus = status;
   listeners.forEach((l) => l(status));
-  await rescheduleReminders(await getAlarms()).catch(() => {});
-  void runMonitorTick({ source: 'foreground' });
+  void foregroundTick();
   return status;
+}
+
+/** 앱이 열려 있을 때 1틱 (출발 알림은 시간대가 열린 경로가 있을 때만 마지막으로 알려진 위치 ≤3분을 구해 씀) */
+function foregroundTick(): Promise<void> {
+  return runMonitorTick({ source: 'foreground' });
 }
 
 export function useMonitoringStatus(): MonitoringStatus {
@@ -38,13 +42,14 @@ export function useMonitorRuntime(): void {
     let timer: ReturnType<typeof setInterval> | null = null;
     (async () => {
       await setupNotificationChannels().catch(() => {});
+      await migrateLegacyAlarms().catch(() => {});
       await ensureNotificationPermission().catch(() => false);
       await registerBackgroundTask();
       await applyMonitoringChanges().catch(() => {});
       await syncTripGeofences();
     })();
     const start = () => {
-      if (!timer) timer = setInterval(() => void runMonitorTick({ source: 'foreground' }), 10_000);
+      if (!timer) timer = setInterval(() => void foregroundTick(), 10_000);
     };
     const stop = () => {
       if (timer) clearInterval(timer);

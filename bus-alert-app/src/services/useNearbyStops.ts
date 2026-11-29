@@ -33,7 +33,7 @@ export function useNearbyStops(limit = 6) {
       try {
         const key = await getApiKey();
         if (!key) {
-          setError('설정에서 API 키를 입력하면 주변 정류장을 볼 수 있습니다.');
+          setError('버스 정보 서비스 키가 없는 설치 파일입니다. 최신 버전 앱을 설치해 주세요.');
           return;
         }
         const perm = ask ? await Location.requestForegroundPermissionsAsync() : await Location.getForegroundPermissionsAsync();

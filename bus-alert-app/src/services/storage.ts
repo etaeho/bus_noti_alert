@@ -1,29 +1,27 @@
 /**
  * 영속 저장소. UI 와 백그라운드 태스크가 같은 데이터를 공유하므로
  * 메모리 캐시 없이 항상 AsyncStorage 를 직접 읽고 쓴다.
- * 비밀값(API 키, 텔레그램 토큰)은 SecureStore 에 보관한다.
+ * 직접 저장한 API 키(예전 버전)는 SecureStore 에 있다 — 없으면 앱에 들어 있는 기본 키를 쓴다.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 
+import { resolveApiKey } from '../core/apiKey';
 import type { CommuteProfile, RouteLeg } from '../core/commute';
-import { emptyAlarmState, emptyRideState } from '../core/decide';
-import {
-  DEFAULT_SETTINGS,
-  type AlarmRuntimeState,
-  type AppSettings,
-  type BusAlarm,
-  type RideAlert,
-  type RideRuntimeState,
-  type StopCandidate,
-} from '../core/types';
+import { emptyRideState } from '../core/decide';
+import type { RideAlert, RideRuntimeState, StopCandidate } from '../core/types';
 
-const K = {
+/** 예전 버전 키 (alarms·alarmState 는 이전(migrateLegacyAlarms) 때 지움, settings 는 더 이상 안 씀 — 그대로 둠) */
+export const LEGACY_KEYS = {
   alarms: 'busalert:alarms:v1',
   alarmState: 'busalert:alarmState:v1',
+  settings: 'busalert:settings:v1',
+} as const;
+
+const K = {
   ride: 'busalert:ride:v1',
   rideState: 'busalert:rideState:v1',
-  settings: 'busalert:settings:v1',
   serviceMode: 'busalert:serviceMode:v1',
   lock: 'busalert:lock:v1',
   log: 'busalert:log:v1',
@@ -34,7 +32,6 @@ const SECURE_OPTS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
 };
 const SECRET_API_KEY = 'busalert_data_go_kr_key';
-const SECRET_TELEGRAM = 'busalert_telegram_token';
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {
   try {
@@ -47,42 +44,6 @@ async function readJson<T>(key: string, fallback: T): Promise<T> {
 
 async function writeJson(key: string, value: unknown): Promise<void> {
   await AsyncStorage.setItem(key, JSON.stringify(value));
-}
-
-// ── 알림 목록 ──
-export async function getAlarms(): Promise<BusAlarm[]> {
-  return readJson<BusAlarm[]>(K.alarms, []);
-}
-export async function saveAlarms(alarms: BusAlarm[]): Promise<void> {
-  await writeJson(K.alarms, alarms);
-}
-export async function upsertAlarm(alarm: BusAlarm): Promise<void> {
-  const list = await getAlarms();
-  const idx = list.findIndex((a) => a.id === alarm.id);
-  if (idx >= 0) list[idx] = alarm;
-  else list.push(alarm);
-  await saveAlarms(list);
-  // 설정이 바뀌면 진행 중 회차 상태 초기화
-  await setAlarmState(alarm.id, emptyAlarmState());
-}
-export async function deleteAlarm(id: string): Promise<void> {
-  await saveAlarms((await getAlarms()).filter((a) => a.id !== id));
-  const states = await getAllAlarmStates();
-  delete states[id];
-  await writeJson(K.alarmState, states);
-}
-
-// ── 알림 런타임 상태 ──
-export async function getAllAlarmStates(): Promise<Record<string, AlarmRuntimeState>> {
-  return readJson<Record<string, AlarmRuntimeState>>(K.alarmState, {});
-}
-export async function setAlarmState(id: string, state: AlarmRuntimeState): Promise<void> {
-  const all = await getAllAlarmStates();
-  all[id] = state;
-  await writeJson(K.alarmState, all);
-}
-export async function saveAllAlarmStates(states: Record<string, AlarmRuntimeState>): Promise<void> {
-  await writeJson(K.alarmState, states);
 }
 
 // ── 하차 알림 ──
@@ -104,35 +65,17 @@ export async function saveRideState(s: RideRuntimeState): Promise<void> {
   await writeJson(K.rideState, s);
 }
 
-// ── 설정 ──
-export async function getSettings(): Promise<AppSettings> {
-  return { ...DEFAULT_SETTINGS, ...(await readJson<Partial<AppSettings>>(K.settings, {})) };
-}
-export async function saveSettings(s: AppSettings): Promise<void> {
-  await writeJson(K.settings, s);
-}
-
+// ── 공공데이터포털 서비스 키 ──
+/** 기기에 저장한 키(예전 버전에서 직접 입력 · 덮어쓰기) → 없으면 앱에 들어 있는 기본 키 */
 export async function getApiKey(): Promise<string> {
+  let saved = '';
   try {
-    return (await SecureStore.getItemAsync(SECRET_API_KEY, SECURE_OPTS)) ?? '';
+    saved = (await SecureStore.getItemAsync(SECRET_API_KEY, SECURE_OPTS)) ?? '';
   } catch {
-    return '';
+    saved = '';
   }
-}
-export async function setApiKey(v: string): Promise<void> {
-  if (v.trim()) await SecureStore.setItemAsync(SECRET_API_KEY, v.trim(), SECURE_OPTS);
-  else await SecureStore.deleteItemAsync(SECRET_API_KEY, SECURE_OPTS);
-}
-export async function getTelegramToken(): Promise<string> {
-  try {
-    return (await SecureStore.getItemAsync(SECRET_TELEGRAM, SECURE_OPTS)) ?? '';
-  } catch {
-    return '';
-  }
-}
-export async function setTelegramToken(v: string): Promise<void> {
-  if (v.trim()) await SecureStore.setItemAsync(SECRET_TELEGRAM, v.trim(), SECURE_OPTS);
-  else await SecureStore.deleteItemAsync(SECRET_TELEGRAM, SECURE_OPTS);
+  const extra = (Constants.expoConfig?.extra ?? {}) as { dataGoKrKey?: unknown };
+  return resolveApiKey(saved, extra.dataGoKrKey);
 }
 
 // ── 감시 서비스 모드 ──
@@ -155,7 +98,7 @@ export async function releaseLock(): Promise<void> {
   await AsyncStorage.removeItem(K.lock);
 }
 
-// ── 활동 로그 (설정 화면에서 확인) ──
+// ── 활동 로그 (문제 해결용, 화면에는 보이지 않음) ──
 export interface LogEntry {
   at: number;
   msg: string;
@@ -165,14 +108,9 @@ export async function appendLog(msg: string): Promise<void> {
   list.unshift({ at: Date.now(), msg });
   await writeJson(K.log, list.slice(0, 80));
 }
-export async function getLogs(): Promise<LogEntry[]> {
-  return readJson<LogEntry[]>(K.log, []);
-}
-export async function clearLogs(): Promise<void> {
-  await AsyncStorage.removeItem(K.log);
-}
 
 // ── 알림 기록 (최근 알림 화면) ──
+/** arrival · stage · test 는 예전 버스 알림 기록 (지난 기록 표시용으로 남겨 둠) */
 export type HistoryKind = 'arrival' | 'stage' | 'ride' | 'start' | 'test' | 'commute';
 export interface HistoryEntry {
   id: string;

@@ -15,7 +15,7 @@ import { ensureNotificationPermission } from '../services/notify';
 import { displayStopName, takePickedStop } from '../services/pickerStore';
 import { runMonitorTick } from '../services/monitor';
 import { applyMonitoringChanges } from '../services/runtime';
-import { getAlarms, getRide, getRideState, saveRide, saveRideState } from '../services/storage';
+import { getRide, getRideState, saveRide, saveRideState } from '../services/storage';
 
 const STAGES = [5, 4, 3, 2, 1];
 
@@ -44,10 +44,6 @@ export default function RideScreen() {
   const load = useCallback(async () => {
     const saved = await getRide();
     if (saved) setR(saved);
-    else {
-      const alarms = await getAlarms();
-      if (alarms[0]) setR((p) => ({ ...p, region: alarms[0].region }));
-    }
     setRs(await getRideState());
   }, []);
 

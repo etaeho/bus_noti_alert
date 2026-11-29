@@ -446,10 +446,10 @@ export default function StopsScreen() {
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           >
             {!hasKey ? (
-              <Pressable onPress={() => router.push('/settings')} style={[styles.notice, { backgroundColor: t.warningSoft }]}>
-                <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }}>API 키를 먼저 입력해 주세요</Text>
-                <Text style={{ color: t.sub, marginTop: 2 }}>설정 탭에서 공공데이터포털 인증키를 입력하면 버스 정보를 볼 수 있습니다.</Text>
-              </Pressable>
+              <View style={[styles.notice, { backgroundColor: t.warningSoft }]}>
+                <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }}>버스 정보를 불러올 수 없어요</Text>
+                <Text style={{ color: t.sub, marginTop: 2 }}>이 설치 파일에는 버스 정보 서비스 키가 없습니다. 최신 버전 앱을 설치해 주세요.</Text>
+              </View>
             ) : null}
 
             {mode === 'stop' ? (
@@ -480,25 +480,14 @@ export default function StopsScreen() {
                     <View style={styles.actions}>
                       <Pressable
                         onPress={() => {
-                          setPickedStop('alarm', { stop: selected.stop, direction: dir });
-                          router.push('/alarm/new');
+                          if (!ride?.active) setPickedStop('ride', { stop: selected.stop, direction: dir });
+                          router.push('/ride');
                         }}
                         style={({ pressed }) => [styles.action, { backgroundColor: t.primarySoft, opacity: pressed ? 0.7 : 1 }]}
                         accessibilityRole="button"
                       >
-                        <Icon name="alarm-outline" size={18} color={t.primary} />
-                        <Text style={[styles.actionText, { color: t.primary }]}>도착 알림 만들기</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          if (!ride?.active) setPickedStop('ride', { stop: selected.stop, direction: dir });
-                          router.push('/ride');
-                        }}
-                        style={({ pressed }) => [styles.action, { backgroundColor: t.chip, opacity: pressed ? 0.7 : 1, marginLeft: 8 }]}
-                        accessibilityRole="button"
-                      >
-                        <Icon name="flag-outline" size={18} color={t.text} />
-                        <Text style={[styles.actionText, { color: t.text }]}>{ride?.active ? '하차 알림 보기' : '여기서 내리기'}</Text>
+                        <Icon name="flag-outline" size={18} color={t.primary} />
+                        <Text style={[styles.actionText, { color: t.primary }]}>{ride?.active ? '하차 알림 보기' : '여기서 내리기'}</Text>
                       </Pressable>
                     </View>
                   </>

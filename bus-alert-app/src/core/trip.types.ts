@@ -116,6 +116,12 @@ export interface Trip {
   carKeywords?: string[];
   /** '역까지 차' 할 때 차로 갈 구간 번호 (이 구간의 탑승지까지 차, 앞 구간은 건너뜀). 없으면 첫 지하철 구간 */
   parkRideSegment?: number;
+
+  // ── 출발 알림 (예전 시간대 버스 알림을 대신함) ──
+  /** 시간대 안에 출발지에 있으면 "지금 출발하세요" 알림 (없으면 켬) */
+  departAlert?: boolean;
+  /** 출발해야 하는 시각 몇 분 전에 알릴지 (없으면 3) */
+  departLeadMin?: number;
 }
 
 /** 그날의 이동 방식 */

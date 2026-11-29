@@ -445,7 +445,7 @@ export function isGbisRegion(r: Region): boolean {
 /** 원본 fetch_arrivals_for_target */
 export async function fetchArrivals(serviceKey: string, q: ArrivalQuery): Promise<UnifiedArrival[]> {
   const key = normalizeServiceKey(serviceKey);
-  if (!key) throw new BusApiError('공공데이터포털 API 키가 설정되지 않았습니다. 설정 화면에서 입력해 주세요.');
+  if (!key) throw new BusApiError('버스 정보 서비스 키가 이 앱 빌드에 들어 있지 않습니다. 최신 버전 앱을 설치해 주세요.');
   const stopNo = q.stopNo.replace(/-/g, '').trim();
   const query = { ...q, stopNo };
   if (isGbisRegion(q.region)) return fetchGbisArrivals(key, query);
@@ -461,7 +461,7 @@ export async function lookupStop(
   cityCode = '',
 ): Promise<StopInfo> {
   const key = normalizeServiceKey(serviceKey);
-  if (!key) throw new BusApiError('공공데이터포털 API 키가 설정되지 않았습니다. 설정 화면에서 입력해 주세요.');
+  if (!key) throw new BusApiError('버스 정보 서비스 키가 이 앱 빌드에 들어 있지 않습니다. 최신 버전 앱을 설치해 주세요.');
   const stopNo = stopNoRaw.replace(/-/g, '').trim();
   if (!stopNo) throw new BusApiError('정류소 번호를 입력해 주세요.');
 
@@ -522,7 +522,7 @@ const CITY_CODE_TO_REGION: Record<string, Region> = {
 
 function requireKey(serviceKey: string): string {
   const key = normalizeServiceKey(serviceKey);
-  if (!key) throw new BusApiError('공공데이터포털 API 키가 설정되지 않았습니다. 설정 화면에서 입력해 주세요.');
+  if (!key) throw new BusApiError('버스 정보 서비스 키가 이 앱 빌드에 들어 있지 않습니다. 최신 버전 앱을 설치해 주세요.');
   return key;
 }
 

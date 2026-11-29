@@ -137,22 +137,12 @@ export default function StopViewScreen() {
 
       <View style={{ height: 14 }} />
       <Button
-        title="이 정류장으로 버스 알림 만들기"
-        icon="notifications"
-        onPress={() => {
-          setPickedStop('alarm', picked());
-          router.push('/alarm/new');
-        }}
-      />
-      <Button
-        title="여기서 내릴래요 (하차 알림)"
+        title="여기서 내리기 (하차 알림)"
         icon="flag"
-        variant="secondary"
         onPress={() => {
           setPickedStop('ride', picked());
           router.push('/ride');
         }}
-        style={{ marginTop: 10 }}
       />
       {favs.prompt}
     </ScrollView>

@@ -276,7 +276,6 @@ describe('명석고 11690 전체 흐름 (실제 좌표·도착정보, 노선정�
 });
 
 import { pickRouteNextStops } from '../src/core/busApi';
-import { formatArrivalMessage, formatStageMessage } from '../src/core/format';
 
 describe('버스별 방면', () => {
   it('명석고 11690: 노선별 다음 정류장 (실제 데이터)', () => {
@@ -297,13 +296,5 @@ describe('버스별 방면', () => {
     });
     const list = await fetchArrivals('KEY', { region: 'seoul', stopNo: '22009', routes: [] });
     assert.deepEqual(list.map((a) => a.direction), ['신촌 방면', '도봉산 방면']);
-  });
-  it('알림 내용에 방면 표시', () => {
-    const arr = {
-      regionLabel: '대전', stopName: '명석고등학교', stopNo: '11690', routeNo: '311', arrSec: 211,
-      prevStationCnt: '3', vehicleType: '', vehicleIdOrPlate: '', extraInfo: '노선유형: 간선버스', direction: '한국폴리텍대학 방면',
-    };
-    assert.match(formatArrivalMessage(arr).body, /🧭 방면 : 한국폴리텍대학 방면/);
-    assert.match(formatStageMessage(arr, 3).body, /🧭 한국폴리텍대학 방면/);
   });
 });

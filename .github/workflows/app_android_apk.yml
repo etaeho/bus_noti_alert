@@ -35,6 +35,8 @@ jobs:
       GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
       # 선택: 등록하면 카카오 로그인(톡캘린더 당직일) 포함 (없으면 휴대폰 캘린더만)
       KAKAO_NATIVE_APP_KEY: ${{ secrets.KAKAO_NATIVE_APP_KEY }}
+      # 필수: 공공데이터포털(data.go.kr) 서비스 키 — 앱에 넣어 빌드 (사용자가 따로 입력하지 않음)
+      DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
 
     steps:
       - uses: actions/checkout@v4
@@ -55,8 +57,16 @@ jobs:
           # 기본 브랜치가 아니어도 캐시를 저장해서 다음 빌드를 빠르게
           cache-read-only: false
 
-      - name: 연동 키 확인 (Google 지도 · 카카오)
+      - name: 연동 키 확인 (공공데이터 · Google 지도 · 카카오)
         run: |
+          # 키 값은 출력하지 않는다 (등록 여부 · 길이만)
+          if [ -n "$DATA_GO_KR_API_KEY" ]; then
+            echo "✅ DATA_GO_KR_API_KEY 등록됨 (${#DATA_GO_KR_API_KEY}자) → 버스 정보 키를 앱에 넣어 빌드합니다"
+            echo "- 🚌 버스 정보 키: 앱에 포함" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::DATA_GO_KR_API_KEY 가 없어 버스 정보를 불러올 수 없는 앱이 빌드됩니다 (저장소 Secrets 에 등록하세요)"
+            echo "- 🚌 버스 정보 키: 없음 (DATA_GO_KR_API_KEY 미등록)" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ -n "$GOOGLE_MAPS_API_KEY" ]; then
             echo "✅ GOOGLE_MAPS_API_KEY 등록됨 (${#GOOGLE_MAPS_API_KEY}자) → Google 지도로 빌드합니다"
             echo "- 🗺️ 지도: Google 지도" >> "$GITHUB_STEP_SUMMARY"

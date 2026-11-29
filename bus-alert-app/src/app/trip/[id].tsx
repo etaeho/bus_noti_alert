@@ -25,12 +25,14 @@ import { stopRoutes } from '../../core/busApi';
 import { minText } from '../../core/commute';
 import { distanceM } from '../../core/decide';
 import { DAEJEON_LINE1, DAEJEON_LINE1_STATIONS, findNearestStations } from '../../core/subway';
+import { DEPART_LEAD_CHOICES, departLeadMin } from '../../core/depart';
 import { DEFAULT_CAR_KEYWORDS, localDateKey } from '../../core/modes';
 import { lineLabel, parkRideIndex, walkSecBetween } from '../../core/trip';
 import type { BusSegment, LatLng, Place, Station, SubwaySegment, TransitSegment, Trip, TripKind } from '../../core/trip.types';
 import { WEEKDAY_LABELS, type StopCandidate, type Weekday } from '../../core/types';
 import { requestLocationPermissions } from '../../services/background';
 import { displayStopName, takePickedStop } from '../../services/pickerStore';
+import { applyMonitoringChanges } from '../../services/runtime';
 import { getApiKey } from '../../services/storage';
 import { deleteTrip, getTrips, newTrip, syncTripGeofences, upsertTrip } from '../../services/trips';
 
@@ -275,6 +277,7 @@ export default function TripEditScreen() {
         }
       }
       await syncTripGeofences();
+      void applyMonitoringChanges().catch(() => {});
       router.back();
     } catch (e) {
       Alert.alert('저장하지 못했습니다', (e as Error).message);
@@ -293,6 +296,7 @@ export default function TripEditScreen() {
           try {
             await deleteTrip(trip.id);
             await syncTripGeofences();
+            void applyMonitoringChanges().catch(() => {});
             router.back();
           } catch (e) {
             Alert.alert('삭제하지 못했습니다', (e as Error).message);
@@ -495,6 +499,23 @@ export default function TripEditScreen() {
               <Chip key={r} label={`${r}m`} selected={trip.originRadiusM === r} onPress={() => set({ originRadiusM: r })} />
             ))}
           </View>
+          <View style={{ height: 8 }} />
+          <ToggleRow
+            label="출발 알림"
+            hint={`이 시간대에 ${trip.origin.name || '출발지'}에 있으면, 탈 차편에 맞춰 나가야 할 때 "지금 출발하세요"라고 하루 한 번 알려 드려요`}
+            value={trip.departAlert !== false}
+            onChange={(v) => set({ departAlert: v })}
+          />
+          {trip.departAlert !== false ? (
+            <>
+              <Label>나가야 하는 시각 몇 분 전에</Label>
+              <View style={styles.wrap}>
+                {DEPART_LEAD_CHOICES.map((m) => (
+                  <Chip key={m} label={`${m}분 전`} selected={departLeadMin(trip) === m} onPress={() => set({ departLeadMin: m })} />
+                ))}
+              </View>
+            </>
+          ) : null}
         </Card>
 
         <Button title={saving ? '저장 중…' : '저장'} icon="checkmark" onPress={() => void save()} disabled={saving} style={{ marginTop: 8 }} />

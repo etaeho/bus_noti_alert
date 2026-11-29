@@ -43,7 +43,7 @@ function formatDist(m?: number): string {
 export default function StopPickerScreen() {
   const t = useTheme();
   const params = useLocalSearchParams<{ purpose?: string; region?: string; focus?: string }>();
-  const purpose = params.purpose ?? 'alarm';
+  const purpose = params.purpose ?? 'view';
 
   const [region, setRegion] = useState<Region>((params.region as Region) || 'daejeon');
   const [query, setQuery] = useState('');
@@ -145,7 +145,7 @@ export default function StopPickerScreen() {
     (async () => {
       apiKey.current = await getApiKey();
       if (!apiKey.current) {
-        setError('설정에서 공공데이터포털 API 키를 먼저 입력해 주세요.');
+        setError('버스 정보 서비스 키가 없는 설치 파일입니다. 최신 버전 앱을 설치해 주세요.');
         return;
       }
       try {

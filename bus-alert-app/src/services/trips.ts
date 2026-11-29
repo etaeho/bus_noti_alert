@@ -6,6 +6,7 @@
  *  - 버스 구간 노선별 정거장 수·도로 거리: 노선 정류소 목록으로 (구간, 노선)마다 한 번 계산해 Trip 에 저장
  *  - 출발지마다 지오펜스 (퇴근 후 학원/헬스장 출발도 각각 Trip) → 벗어나면 하루 1번 안내 알림
  *  - 걷는 속도 보정: 출발지 이탈 위치·시각 → 첫 탑승지 도착 시각 (core/tripData walkSpeedFromExit)
+ *  - 출발 알림 (checkDepartAlerts): 시간대 안에 출발지에 있으면 나가야 할 때 "지금 출발하세요" 하루 1번 (core/depart)
  *
  * 순수 로직은 core/tripData.ts (테스트 대상). 시그니처는 ui 작업자와의 계약.
  */
@@ -34,6 +35,16 @@ import {
 } from '../core/tripData';
 import type { BusLeg, BusSegment, LatLng, ModeDecision, SegmentData, TravelMode, Trip } from '../core/trip.types';
 import type { StopCandidate, UnifiedArrival } from '../core/types';
+import {
+  DEPART_LOCATION_MAX_AGE_MS,
+  departAlertOn,
+  departCheckDue,
+  departLeadMin,
+  departMessage,
+  shouldDepartNotify,
+  suppressExitAfterDepart,
+  type DepartState,
+} from '../core/depart';
 import { getCarDayEvent } from './calendar';
 import { CHANNEL_BUS, deliver } from './notify';
 import { appendLog, getApiKey, getCommutes } from './storage';
@@ -51,6 +62,8 @@ const WALK_KEY = 'busalert:tripWalk:v2';
 const MODE_KEY = 'busalert:tripMode:v2';
 /** 오늘 운전 중으로 감지한 경로 { tripId: day } */
 const DRIVING_KEY = 'busalert:tripDriving:v2';
+/** 출발 알림 상태 { tripId: DepartState } */
+const DEPART_KEY = 'busalert:tripDepart:v1';
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {
   try {
@@ -108,6 +121,11 @@ export async function deleteTrip(id: string): Promise<void> {
   if (id in w) {
     delete w[id];
     await writeJson(WALK_KEY, w);
+  }
+  const d = await readJson<Record<string, DepartState>>(DEPART_KEY, {});
+  if (id in d) {
+    delete d[id];
+    await writeJson(DEPART_KEY, d);
   }
 }
 
@@ -416,6 +434,8 @@ export async function handleTripExit(tripId: string): Promise<void> {
   if (notified[trip.id] === day) return;
   notified[trip.id] = day;
   await writeJson(NOTIFIED_KEY, notified);
+  // 방금 "지금 출발하세요" 를 보냈으면 이탈 안내는 건너뜀 (걷는 속도 기록은 시작)
+  const quiet = suppressExitAfterDepart((await readJson<Record<string, DepartState>>(DEPART_KEY, {}))[trip.id], now.getTime());
 
   let from: LatLng | null = null;
   try {
@@ -427,6 +447,7 @@ export async function handleTripExit(tripId: string): Promise<void> {
   } catch {
     // 출발지 기준
   }
+  if (quiet) return;
   try {
     const { decision, plans } = await computeTripPlans(trip, from);
     const plan = planFor(plans, decision.mode) ?? plans.transit;
@@ -434,6 +455,56 @@ export async function handleTripExit(tripId: string): Promise<void> {
     await deliver({ key: `commute-${trip.id}-${day}`, title: `${trip.label} · ${modeHeadline(decision, plans, trip)}`, body }, CHANNEL_BUS);
   } catch (e) {
     await appendLog(`${trip.label} 판단 실패: ${(e as Error).message}`).catch(() => {});
+  }
+}
+
+// ───────────────────────── 출발 알림 ─────────────────────────
+
+/**
+ * 감시 틱마다 (위치 태스크 · 백그라운드 태스크 · 앱 화면 타이머) 호출.
+ * 시간대가 열린 출발 알림 경로가 있고, 지금 위치(here 또는 마지막으로 알려진 위치 ≤3분)가 그 출발지 반경 안이면
+ * 경로마다 60초에 1번 계획을 계산해서 나가야 할 시각이 departLeadMin 분 안이면 하루 1번 알린다.
+ */
+export async function checkDepartAlerts(here: TrackPoint | null): Promise<void> {
+  const nowMs = Date.now();
+  const trips = (await getTrips()).filter((t) => departAlertOn(t) && isTripWindowActive(t, nowMs));
+  if (!trips.length) return;
+  const day = dayKey(new Date(nowMs));
+  const exitNotified = await readJson<Record<string, string>>(NOTIFIED_KEY, {});
+  const all = await readJson<Record<string, DepartState>>(DEPART_KEY, {});
+  // 이미 오늘 보냈거나 나간 경로만 있으면 위치를 구하지 않음
+  const open = trips.filter((t) => all[t.id]?.day !== day && exitNotified[t.id] !== day);
+  if (!open.length) return;
+
+  let pos: TrackPoint | null = here && nowMs - here.at <= DEPART_LOCATION_MAX_AGE_MS ? here : null;
+  if (!pos) {
+    try {
+      const last = await Location.getLastKnownPositionAsync({ maxAge: DEPART_LOCATION_MAX_AGE_MS });
+      if (last) pos = { latitude: last.coords.latitude, longitude: last.coords.longitude, at: last.timestamp || nowMs, accuracy: last.coords.accuracy };
+    } catch {
+      pos = null;
+    }
+  }
+  if (!pos) return;
+
+  for (const trip of open) {
+    const now = Date.now();
+    const state = all[trip.id];
+    if (!departCheckDue({ trip, now, day, here: pos, state, exitNotifiedToday: exitNotified[trip.id] === day })) continue;
+    all[trip.id] = { ...state, checkedAt: now };
+    await writeJson(DEPART_KEY, all);
+    try {
+      const { decision, plans } = await computeTripPlans(trip, pos);
+      const plan = planFor(plans, decision.mode) ?? plans.transit;
+      const t = Date.now();
+      if (!shouldDepartNotify({ decision, leaveBy: plan.best?.leaveBy ?? null, now: t, leadMin: departLeadMin(trip) })) continue;
+      const msg = departMessage(trip, decision, plans, t);
+      all[trip.id] = { day, notifiedAt: t, checkedAt: now };
+      await writeJson(DEPART_KEY, all);
+      await deliver({ key: `depart-${trip.id}-${day}`, ...msg }, CHANNEL_BUS);
+    } catch (e) {
+      await appendLog(`${trip.label} 출발 알림 판단 실패: ${(e as Error).message}`).catch(() => {});
+    }
   }
 }
 
@@ -450,9 +521,8 @@ async function startWalkTrack(trip: Trip, p: TrackPoint): Promise<void> {
  * 출발지 이탈 뒤 들어온 위치들 (백그라운드 위치 태스크 · 앱 화면 갱신). 첫 탑승지 40m 안에 들어오면
  * 걷는 속도를 재서 Trip.walkSpeedKmh 를 지수평활로 갱신하고 기록을 지운다. 20분이 지나면 포기.
  *
- * TODO(services): 백그라운드 위치 태스크는 버스 알림 감시가 켜져 있을 때만 돈다. 출퇴근만 쓰는 사용자는
- *  앱을 열어 탑승지에서 화면을 볼 때만 보정된다. 이탈 후 20분간 저전력 위치 업데이트를 따로 켜는 것은
- *  Android 포그라운드 서비스를 백그라운드에서 시작할 수 없어 보류.
+ * 백그라운드 위치 태스크는 출발 알림을 켠 경로가 있거나 하차 알림 중일 때 돈다 (background.ts 'trip' 모드).
+ *  출발 알림을 끈 경로만 있으면 앱을 열어 탑승지에서 화면을 볼 때만 보정된다.
  */
 export async function noteTripWalkPositions(points: TrackPoint[]): Promise<void> {
   if (!points.length) return;

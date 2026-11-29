@@ -1,6 +1,6 @@
 /**
  * 정류장 선택 화면 ↔ 호출 화면 간 결과 전달 (같은 JS 런타임 안의 메모리 저장)
- * 호출 화면은 router.push('/stop-picker?purpose=alarm') 후, 화면에 돌아왔을 때 takePickedStop('alarm') 으로 받는다.
+ * 호출 화면은 router.push('/stop-picker?purpose=ride') 후, 화면에 돌아왔을 때 takePickedStop('ride') 으로 받는다.
  */
 import type { StopCandidate, StopDirection } from '../core/types';
 

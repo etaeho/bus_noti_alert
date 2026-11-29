@@ -1,17 +1,8 @@
 /**
- * 알림 판단 로직 (네트워크/OS 의존성 없는 순수 함수).
- * 원본 bus_notifier.py main() 의 폴링 루프 판단부를 옮기고
- * "N정거장 전 알림", "반복 알림", "하차 알림(도착정보 기반)"을 추가했다.
+ * 알림 판단 로직 (네트워크/OS 의존성 없는 순수 함수): 하차 알림(도착정보 기반) · 거리 계산.
  */
-import { formatArrivalMessage, formatRideMessage, formatStageMessage, formatStartSummary } from './format';
-import type {
-  AlarmRuntimeState,
-  BusAlarm,
-  RideAlert,
-  RideRuntimeState,
-  RouteNotifyState,
-  UnifiedArrival,
-} from './types';
+import { formatRideMessage } from './format';
+import type { RideAlert, RideRuntimeState, UnifiedArrival } from './types';
 
 export interface OutgoingNotification {
   title: string;
@@ -20,117 +11,10 @@ export interface OutgoingNotification {
   key: string;
 }
 
-export function emptyAlarmState(sessionKey = ''): AlarmRuntimeState {
-  return {
-    sessionKey,
-    lastPolledAt: 0,
-    startSummarySent: false,
-    routes: {},
-    lastArrivals: [],
-    lastError: '',
-  };
-}
-
 /** "2", "0 (곧도착)", "?" → 2, 0, null */
 export function parseStopCount(raw: string): number | null {
   const m = String(raw ?? '').match(/\d+/);
   return m ? Number(m[0]) : null;
-}
-
-/** 노선별로 가장 먼저 도착하는 버스만 남김 (원본 nearest_by_route) */
-export function nearestByRoute(arrivals: UnifiedArrival[]): Map<string, UnifiedArrival> {
-  const sorted = [...arrivals].sort((a, b) => a.arrSec - b.arrSec);
-  const map = new Map<string, UnifiedArrival>();
-  for (const a of sorted) if (!map.has(a.routeNo)) map.set(a.routeNo, a);
-  return map;
-}
-
-/**
- * 원본: 차량번호가 있으면 번호 비교, 없으면 남은 시간이 120초 이상 늘어났을 때 새 버스로 판단.
- * 추가: 남은 정거장 수가 2 이상 늘어나도 새 버스.
- */
-export function isNewBus(arr: UnifiedArrival, prev: RouteNotifyState | undefined): boolean {
-  if (!prev) return true;
-  if (arr.vehicleIdOrPlate && prev.lastPlate) return arr.vehicleIdOrPlate !== prev.lastPlate;
-  const cnt = parseStopCount(arr.prevStationCnt);
-  if (cnt !== null && prev.lastCnt !== undefined && prev.lastCnt !== null && cnt >= prev.lastCnt + 2) return true;
-  return arr.arrSec > prev.lastArrSec + 120;
-}
-
-export interface DecideResult {
-  notifications: OutgoingNotification[];
-  state: AlarmRuntimeState;
-}
-
-export function decideAlarmNotifications(
-  alarm: BusAlarm,
-  arrivals: UnifiedArrival[],
-  prevState: AlarmRuntimeState,
-  sessionKey: string,
-  windowEnd: Date,
-  now: number,
-): DecideResult {
-  const state: AlarmRuntimeState =
-    prevState.sessionKey === sessionKey
-      ? { ...prevState, routes: { ...prevState.routes } }
-      : emptyAlarmState(sessionKey);
-  state.lastPolledAt = now;
-  state.lastArrivals = arrivals;
-  state.lastError = '';
-
-  const out: OutgoingNotification[] = [];
-  const stages = [...(alarm.stopAlerts ?? [])].sort((a, b) => b - a);
-  const thresholdSec = alarm.thresholdMin * 60;
-  const nearest = nearestByRoute(arrivals);
-
-  if (!state.startSummarySent && alarm.sendStartSummary) {
-    out.push({
-      key: `${alarm.id}:start`,
-      ...formatStartSummary(alarm, [...nearest.values()], nearest.size === 0, windowEnd),
-    });
-  }
-  state.startSummarySent = true;
-
-  for (const [routeNo, arr] of nearest) {
-    const prev = state.routes[routeNo];
-    const newBus = isNewBus(arr, prev);
-    const cnt = parseStopCount(arr.prevStationCnt);
-    const notifiedStages = newBus ? [] : [...(prev?.notifiedStages ?? [])];
-    let lastNotifiedAt = newBus ? 0 : (prev?.lastNotifiedAt ?? 0);
-    // 이전 버전 상태(minuteNotified 없음)는 lastNotifiedAt > 0 으로 판단
-    let minuteNotified = newBus ? false : (prev?.minuteNotified ?? (prev?.lastNotifiedAt ?? 0) > 0);
-
-    // 1) N정거장 전 알림: 3→2→… 각 단계 1회. 한 번에 여러 단계를 건너뛰면 현재 위치로 1회만 알림
-    const due = cnt === null ? [] : stages.filter((s) => cnt <= s && !notifiedStages.includes(s));
-    if (due.length) {
-      out.push({ key: `${alarm.id}:${routeNo}`, ...formatStageMessage(arr, cnt!) });
-      notifiedStages.push(...due);
-    }
-
-    // 2) 도착 N분 전 알림 (+ 반복)
-    if (thresholdSec > 0 && arr.arrSec <= thresholdSec) {
-      const first = !minuteNotified;
-      const repeatDue =
-        !first && alarm.repeatIntervalMin > 0 && now - lastNotifiedAt >= alarm.repeatIntervalMin * 60_000;
-      if ((first && !due.length) || repeatDue) {
-        out.push({ key: `${alarm.id}:${routeNo}`, ...formatArrivalMessage(arr, repeatDue) });
-      }
-      // 같은 순간 정거장 알림을 이미 보냈으면 중복 없이 기록만
-      if (first || repeatDue) lastNotifiedAt = now;
-      minuteNotified = true;
-    }
-
-    state.routes[routeNo] = {
-      lastArrSec: arr.arrSec,
-      lastPlate: arr.vehicleIdOrPlate || (newBus ? '' : prev?.lastPlate || ''),
-      lastCnt: cnt,
-      lastNotifiedAt,
-      minuteNotified,
-      notifiedStages,
-    };
-  }
-
-  return { notifications: out, state };
 }
 
 /** 두 좌표 사이 거리(m) - haversine */

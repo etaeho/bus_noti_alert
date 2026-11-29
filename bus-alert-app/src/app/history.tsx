@@ -12,9 +12,9 @@ const KIND_META: Record<HistoryKind, { icon: IconName; label: string; color: 'pr
   stage: { icon: 'bus', label: '정거장 알림', color: 'primary' },
   arrival: { icon: 'time', label: '도착 알림', color: 'primary' },
   ride: { icon: 'flag', label: '하차 알림', color: 'success' },
-  start: { icon: 'play-circle', label: '감시 시작', color: 'warning' },
+  start: { icon: 'information-circle', label: '안내', color: 'warning' },
   test: { icon: 'flask', label: '테스트', color: 'sub' },
-  commute: { icon: 'walk', label: '출근길 판단', color: 'primary' },
+  commute: { icon: 'walk', label: '출퇴근 안내', color: 'primary' },
 };
 
 type Filter = 'all' | 'bus' | 'ride';
@@ -85,7 +85,7 @@ export default function HistoryScreen() {
     <View style={{ flex: 1 }}>
       <View style={styles.filters}>
         <Chip label="전체" selected={filter === 'all'} onPress={() => setFilter('all')} />
-        <Chip label="버스 도착" selected={filter === 'bus'} onPress={() => setFilter('bus')} />
+        <Chip label="출퇴근" selected={filter === 'bus'} onPress={() => setFilter('bus')} />
         <Chip label="하차" selected={filter === 'ride'} onPress={() => setFilter('ride')} />
         <View style={{ flex: 1 }} />
         {items.length > 0 ? (
@@ -142,7 +142,7 @@ export default function HistoryScreen() {
           <EmptyState
             icon="notifications-off-outline"
             title="아직 받은 알림이 없습니다"
-            body="버스 도착 알림이나 하차 알림을 받으면 여기에 기록됩니다."
+            body="출발 알림 · 출퇴근 안내 · 하차 알림을 받으면 여기에 기록됩니다."
           />
         }
       />

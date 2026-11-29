@@ -48,47 +48,6 @@ export interface TimeOfDay {
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 export const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'] as const;
 
-/** 버스 도착 알림 1건의 설정 (= 원본 WatchTarget + 배치 스케줄) */
-export interface BusAlarm {
-  id: string;
-  /** 사용자가 붙이는 이름 (예: "출근 311번") */
-  label: string;
-  enabled: boolean;
-
-  region: Region;
-  /** 5자리 정류소 번호 (ARS / mobileNo / nodeNo) */
-  stopNo: string;
-  stopName: string;
-  /** 해석된 내부 정류소 ID (TAGO nodeId / GBIS stationId). 비어 있으면 자동 조회 */
-  stationId: string;
-  /** TAGO 도시코드 직접 지정 (비우면 권역 기본값) */
-  cityCode: string;
-  /** 감시할 노선 번호. 비어 있으면 정류장의 모든 노선 */
-  routes: string[];
-
-  /** 감시 시작/종료 시각. 종료가 시작보다 이르면 자정을 넘기는 시간대로 해석 */
-  windowStart: TimeOfDay;
-  windowEnd: TimeOfDay;
-  /** 반복 요일 */
-  days: Weekday[];
-
-  /** N정거장 전 알림 (예: [3, 2] → 3정거장 전, 2정거장 전 각 1회). 비우면 끔 */
-  stopAlerts?: number[];
-  /** 도착 N분 전 알림 (원본 ALERT_THRESHOLD_MIN). 0 이면 끔 */
-  thresholdMin: number;
-  /** 조회 간격(초) (원본 POLL_INTERVAL_SEC) */
-  pollIntervalSec: number;
-  /**
-   * 같은 버스가 알림 기준 이내에 있는 동안 N분마다 다시 알림.
-   * 0 이면 버스 1대당 1회만 알림 (원본 동작)
-   */
-  repeatIntervalMin: number;
-  /** 감시 시작 시 현재 운행 현황 요약 알림 (원본 SEND_START_SUMMARY) */
-  sendStartSummary: boolean;
-
-  createdAt: number;
-}
-
 /** 하차(내리는 곳) 알림 설정: 내릴 정류장의 도착정보로 내 버스가 몇 정거장 전인지 추적 */
 export interface RideAlert {
   active: boolean;
@@ -133,32 +92,6 @@ export interface StopInfo {
   longitude?: number;
 }
 
-/** 노선별 마지막 알림 상태 (원본 last_notified_sec_map / last_notified_plate_map) */
-export interface RouteNotifyState {
-  lastArrSec: number;
-  lastPlate: string;
-  /** 마지막으로 본 남은 정거장 수 (새 버스 판단용) */
-  lastCnt?: number | null;
-  /** N분 전 알림을 마지막으로 보낸 시각 */
-  lastNotifiedAt: number;
-  /** 이 버스에 대해 N분 전 알림을 이미 보냈는지 */
-  minuteNotified?: boolean;
-  /** 이 버스에 대해 이미 보낸 N정거장 전 알림 */
-  notifiedStages?: number[];
-}
-
-/** 알림(alarm)별 런타임 상태 */
-export interface AlarmRuntimeState {
-  /** 현재 감시 회차 키 (YYYY-MM-DD 시작일) - 바뀌면 새 회차 */
-  sessionKey: string;
-  lastPolledAt: number;
-  startSummarySent: boolean;
-  routes: Record<string, RouteNotifyState>;
-  /** 화면 표시용 최근 조회 결과 */
-  lastArrivals: UnifiedArrival[];
-  lastError: string;
-}
-
 export interface RideRuntimeState {
   lastPolledAt: number;
   /** 추적 중인 차량번호 (제공되는 지역만) */
@@ -171,19 +104,6 @@ export interface RideRuntimeState {
   lastArrSec: number | null;
   lastError: string;
 }
-
-export interface AppSettings {
-  telegramEnabled: boolean;
-  telegramChatId: string;
-  /** 감시 시작 시각에 OS 예약 알림으로 안내 (백그라운드 실행이 중단된 경우 대비) */
-  startReminderEnabled: boolean;
-}
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  telegramEnabled: false,
-  telegramChatId: '',
-  startReminderEnabled: true,
-};
 
 /** 정류장 검색/지도 선택 결과 */
 export interface StopCandidate {

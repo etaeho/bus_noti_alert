@@ -264,22 +264,6 @@ export function EmptyState({ icon, title, body, action }: { icon: IconName; titl
   );
 }
 
-/** 오른쪽 아래 떠 있는 추가 버튼 */
-export function Fab({ onPress, label, icon = 'add' }: { onPress: () => void; label: string; icon?: IconName }) {
-  const t = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={({ pressed }) => [styles.fab, { backgroundColor: t.primary, shadowColor: t.shadow, opacity: pressed ? 0.85 : 1 }]}
-    >
-      <Ionicons name={icon} size={22} color={t.primaryText} />
-      <Text style={{ color: t.primaryText, fontWeight: '700', marginLeft: 6, fontSize: 15 }}>{label}</Text>
-    </Pressable>
-  );
-}
-
 export function ToggleRow({
   label,
   hint,
@@ -404,20 +388,6 @@ const styles = StyleSheet.create({
   emptyIcon: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   emptyTitle: { fontSize: 17, fontWeight: '700', marginBottom: 6 },
   emptyBody: { fontSize: 14, textAlign: 'center', lineHeight: 20, marginBottom: 14 },
-  fab: {
-    position: 'absolute',
-    right: 18,
-    bottom: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderRadius: 28,
-    shadowOpacity: 0.16,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
   stepper: { flexDirection: 'row', alignItems: 'center' },
   stepBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
