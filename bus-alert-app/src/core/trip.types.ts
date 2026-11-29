@@ -91,6 +91,29 @@ export interface Trip {
   /** 출발지 반경 m (벗어나면 출발로 봄) */
   originRadiusM: number;
   createdAt: number;
+
+  // ── 이동 방식 (v2.1) ──
+  /** 도착 목표 시각 (예: 출근 09:00). 대중교통으로 늦을 것 같으면 차/역까지 차를 먼저 제안 */
+  targetArrive?: TimeOfDay;
+  /** 차로 가는 요일 (예: 매주 수요일 당직) */
+  carWeekdays?: Weekday[];
+  /** 차로 가는 날짜 'YYYY-MM-DD' (앱에서 직접 표시) */
+  carDates?: string[];
+  /** 캘린더(카카오 톡캘린더 / 휴대폰 캘린더) 일정 제목에 이 단어가 있으면 차로 가는 날 (기본 ['당직']) */
+  carKeywords?: string[];
+  /** '역까지 차' 할 때 차로 갈 구간 번호 (이 구간의 탑승지까지 차, 앞 구간은 건너뜀). 없으면 첫 지하철 구간 */
+  parkRideSegment?: number;
+}
+
+/** 그날의 이동 방식 */
+export type TravelMode = 'transit' | 'car' | 'park-ride';
+
+/** 오늘 이동 방식을 정한 근거 (표시용) */
+export interface ModeDecision {
+  mode: TravelMode;
+  reason: 'default' | 'manual' | 'car-weekday' | 'car-date' | 'calendar' | 'detected-driving' | 'late';
+  /** 예: '캘린더: 당직', '수요일은 차로', '대중교통으로는 7분 늦음' */
+  note?: string;
 }
 
 /** 한 구간에서 탈 수 있는 차편 (버스 실시간 도착 / 지하철 실시간 또는 시간표) */
