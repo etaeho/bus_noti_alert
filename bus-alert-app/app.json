@@ -46,7 +46,9 @@
         "FOREGROUND_SERVICE_LOCATION",
         "POST_NOTIFICATIONS",
         "RECEIVE_BOOT_COMPLETED",
-        "VIBRATE"
+        "VIBRATE",
+        "READ_CALENDAR",
+        "WRITE_CALENDAR"
       ],
       "predictiveBackGestureEnabled": false
     },
@@ -57,6 +59,12 @@
       "expo-router",
       "expo-background-task",
       "expo-secure-store",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "당직 등 차로 가는 날을 알기 위해 캘린더 일정을 읽습니다."
+        }
+      ],
       [
         "expo-location",
         {

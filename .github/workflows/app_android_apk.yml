@@ -33,6 +33,8 @@ jobs:
     env:
       # 선택: 저장소 Secrets 에 등록하면 Google 지도 사용 (없으면 기본 지도)
       GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+      # 선택: 등록하면 카카오 로그인(톡캘린더 당직일) 포함 (없으면 휴대폰 캘린더만)
+      KAKAO_NATIVE_APP_KEY: ${{ secrets.KAKAO_NATIVE_APP_KEY }}
 
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +55,7 @@ jobs:
           # 기본 브랜치가 아니어도 캐시를 저장해서 다음 빌드를 빠르게
           cache-read-only: false
 
-      - name: Google 지도 키 확인
+      - name: 연동 키 확인 (Google 지도 · 카카오)
         run: |
           if [ -n "$GOOGLE_MAPS_API_KEY" ]; then
             echo "✅ GOOGLE_MAPS_API_KEY 등록됨 (${#GOOGLE_MAPS_API_KEY}자) → Google 지도로 빌드합니다"
@@ -61,6 +63,13 @@ jobs:
           else
             echo "::warning::GOOGLE_MAPS_API_KEY 가 없어 기본 지도(OpenStreetMap/CARTO)로 빌드합니다"
             echo "- 🗺️ 지도: 기본 지도 (GOOGLE_MAPS_API_KEY 미등록)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "$KAKAO_NATIVE_APP_KEY" ]; then
+            echo "✅ KAKAO_NATIVE_APP_KEY 등록됨 (${#KAKAO_NATIVE_APP_KEY}자) → 카카오 톡캘린더 연동 포함"
+            echo "- 📅 캘린더: 카카오 톡캘린더 + 휴대폰 캘린더" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::KAKAO_NATIVE_APP_KEY 가 없어 휴대폰 캘린더만 사용합니다"
+            echo "- 📅 캘린더: 휴대폰 캘린더만 (KAKAO_NATIVE_APP_KEY 미등록)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: 의존성 설치
