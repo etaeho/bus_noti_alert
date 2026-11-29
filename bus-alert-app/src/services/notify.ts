@@ -81,6 +81,7 @@ export async function deliver(n: OutgoingNotification, channelId = CHANNEL_BUS):
 }
 
 function historyKind(n: OutgoingNotification): HistoryKind {
+  if (n.key.startsWith('commute-')) return 'commute';
   if (n.key === 'ride' || n.key.startsWith('ride:')) return 'ride';
   if (n.key === 'test' || n.key.includes(':test')) return 'test';
   if (n.key.endsWith(':start')) return 'start';

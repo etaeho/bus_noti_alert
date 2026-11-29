@@ -14,6 +14,7 @@ const KIND_META: Record<HistoryKind, { icon: IconName; label: string; color: 'pr
   ride: { icon: 'flag', label: '하차 알림', color: 'success' },
   start: { icon: 'play-circle', label: '감시 시작', color: 'warning' },
   test: { icon: 'flask', label: '테스트', color: 'sub' },
+  commute: { icon: 'walk', label: '출근길 판단', color: 'primary' },
 };
 
 type Filter = 'all' | 'bus' | 'ride';

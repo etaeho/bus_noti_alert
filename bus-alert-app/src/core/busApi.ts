@@ -953,3 +953,25 @@ export function regionFromAddress(parts: (string | null | undefined)[]): Region 
   if (/울산/.test(s)) return 'ulsan';
   return null;
 }
+
+/** 정류장을 지나는 노선 번호 (TAGO 는 경유노선 API, 그 밖은 지금 도착정보의 노선) */
+export async function stopRoutes(serviceKey: string, stop: StopCandidate): Promise<string[]> {
+  const key = normalizeServiceKey(serviceKey);
+  const tago = !isGbisRegion(stop.region) && stop.region !== 'seoul';
+  if (tago && stop.stationId) {
+    try {
+      const city = stop.cityCode || TAGO_CITY_CODES[stop.region] || '25';
+      const items = await tagoItems(
+        buildUrl(TAGO_STOP_ROUTES_URL, { serviceKey: key, cityCode: city, nodeid: stop.stationId, numOfRows: 80, pageNo: 1, _type: 'json' }),
+      );
+      const list = [...new Set(items.map((it) => str(it.routeno)).filter(Boolean))];
+      if (list.length) return list.sort(routeSort);
+    } catch {
+      // 도착정보로
+    }
+  }
+  const arr = await fetchArrivals(serviceKey, {
+    region: stop.region, stopNo: stop.stopNo, stationId: stop.stationId, cityCode: stop.cityCode, stopName: stop.stopName, routes: [],
+  });
+  return [...new Set(arr.map((a) => a.routeNo))].sort(routeSort);
+}

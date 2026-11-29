@@ -248,7 +248,7 @@ export default function StopPickerScreen() {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Stack.Screen
-        options={{ title: purpose === 'ride' ? '내릴 정류장 선택' : purpose === 'view' ? '정류장 검색' : '정류장 선택' }}
+        options={{ title: purpose === 'ride' || purpose === 'commute-alight' ? '내릴 정류장 선택' : purpose === 'commute-board' ? '타는 정류장 선택' : purpose === 'view' ? '정류장 검색' : '정류장 선택' }}
       />
       <View style={[styles.top, { backgroundColor: t.card, borderColor: t.border }]}>
         <View style={styles.searchRow}>

@@ -6,6 +6,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 
+import type { CommuteProfile, RouteLeg } from '../core/commute';
 import { emptyAlarmState, emptyRideState } from '../core/decide';
 import {
   DEFAULT_SETTINGS,
@@ -172,7 +173,7 @@ export async function clearLogs(): Promise<void> {
 }
 
 // ── 알림 기록 (최근 알림 화면) ──
-export type HistoryKind = 'arrival' | 'stage' | 'ride' | 'start' | 'test';
+export type HistoryKind = 'arrival' | 'stage' | 'ride' | 'start' | 'test' | 'commute';
 export interface HistoryEntry {
   id: string;
   at: number;
@@ -290,4 +291,41 @@ export async function updateSavedDirection(key: string, directionLabel: string):
 /** 예전 버전이 저장한 위치 추정 방면인지 */
 export function isStaleDirection(label: string): boolean {
   return !label || /위치로 추정|방향 \(추정\)/.test(label);
+}
+
+// ── 출퇴근 (집 → 정류장 → 직장) ──
+const COMMUTES_KEY = 'busalert:commutes:v1';
+const COMMUTE_NOTIFIED_KEY = 'busalert:commuteNotified:v1';
+
+export async function getCommutes(): Promise<CommuteProfile[]> {
+  return readJson<CommuteProfile[]>(COMMUTES_KEY, []);
+}
+export async function upsertCommute(c: CommuteProfile): Promise<void> {
+  const list = await getCommutes();
+  const i = list.findIndex((x) => x.id === c.id);
+  if (i >= 0) list[i] = c;
+  else list.push(c);
+  await writeJson(COMMUTES_KEY, list);
+}
+export async function deleteCommute(id: string): Promise<void> {
+  await writeJson(COMMUTES_KEY, (await getCommutes()).filter((c) => c.id !== id));
+}
+/** 두 정류장 도착정보로 잰 구간을 저장 (다음 계산·차 시간 추정에 사용) */
+export async function saveCommuteLegs(id: string, measured: Record<string, RouteLeg>): Promise<void> {
+  if (!Object.keys(measured).length) return;
+  const list = await getCommutes();
+  const c = list.find((x) => x.id === id);
+  if (!c) return;
+  c.legs = { ...(c.legs ?? {}), ...measured };
+  await writeJson(COMMUTES_KEY, list);
+}
+/** 오늘 "집을 나섰다" 판단 알림을 이미 보냈는지 (출퇴근별 하루 1번) */
+export async function wasCommuteNotified(id: string, day: string): Promise<boolean> {
+  const m = await readJson<Record<string, string>>(COMMUTE_NOTIFIED_KEY, {});
+  return m[id] === day;
+}
+export async function markCommuteNotified(id: string, day: string): Promise<void> {
+  const m = await readJson<Record<string, string>>(COMMUTE_NOTIFIED_KEY, {});
+  m[id] = day;
+  await writeJson(COMMUTE_NOTIFIED_KEY, m);
 }

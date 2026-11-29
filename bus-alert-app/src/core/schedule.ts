@@ -30,7 +30,7 @@ export interface ActiveWindow {
  * - 반복 요일은 "시간대가 시작되는 날" 기준
  * - 요일을 하나도 고르지 않으면 매일
  */
-export function getActiveWindow(alarm: BusAlarm, now: Date): ActiveWindow | null {
+export function getActiveWindow(alarm: Pick<BusAlarm, 'windowStart' | 'windowEnd' | 'days'>, now: Date): ActiveWindow | null {
   const startMin = toMinutes(alarm.windowStart);
   let endMin = toMinutes(alarm.windowEnd);
   if (endMin <= startMin) endMin += 24 * 60;

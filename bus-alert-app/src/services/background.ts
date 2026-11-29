@@ -14,6 +14,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
+import { COMMUTE_GEOFENCE_TASK, handleCommuteExit } from './commute';
 import { runMonitorTick } from './monitor';
 import { getAlarms, getRide, getServiceMode, setServiceMode } from './storage';
 
@@ -35,6 +36,15 @@ TaskManager.defineTask(BG_TASK, async () => {
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed;
+  }
+});
+
+// 집 반경을 벗어나면 출근길 판단 알림
+TaskManager.defineTask(COMMUTE_GEOFENCE_TASK, async ({ data, error }) => {
+  if (error || !data) return;
+  const { eventType, region } = data as { eventType: Location.GeofencingEventType; region: Location.LocationRegion };
+  if (eventType === Location.GeofencingEventType.Exit && region?.identifier) {
+    await handleCommuteExit(region.identifier);
   }
 });
 

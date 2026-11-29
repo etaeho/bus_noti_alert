@@ -10,6 +10,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View }
 import { HeroHeader, HeroPill } from '../../components/HeroHeader';
 import { LiveArrivals } from '../../components/LiveArrivals';
 import { Button, Card, EmptyState, Fab, Icon, ListRow, Muted, Pill, RouteBadge, SectionTitle, useTheme } from '../../components/ui';
+import type { CommuteProfile } from '../../core/commute';
 import { describeAlertRule } from '../../core/format';
 import { describeDays, formatTime, getActiveWindow, getNextWindowStart } from '../../core/schedule';
 import { REGION_LABELS, type AlarmRuntimeState, type BusAlarm, type RideAlert, type RideRuntimeState } from '../../core/types';
@@ -21,6 +22,7 @@ import {
   getAlarms,
   getAllAlarmStates,
   getApiKey,
+  getCommutes,
   getHistory,
   getRide,
   getRideState,
@@ -46,6 +48,7 @@ export default function AlarmsScreen() {
   const status = useMonitoringStatus();
   const unseen = useUnseenCount();
   const [alarms, setAlarms] = useState<BusAlarm[]>([]);
+  const [commutes, setCommutes] = useState<CommuteProfile[]>([]);
   const [states, setStates] = useState<Record<string, AlarmRuntimeState>>({});
   const [ride, setRide] = useState<RideAlert | null>(null);
   const [rideState, setRideState] = useState<RideRuntimeState | null>(null);
@@ -63,6 +66,7 @@ export default function AlarmsScreen() {
       getApiKey(),
     ]);
     setAlarms(al);
+    setCommutes(await getCommutes());
     setStates(st);
     setRide(rd);
     setRideState(rds);
@@ -217,6 +221,44 @@ export default function AlarmsScreen() {
             />
           </Card>
         ))}
+
+        <SectionTitle
+          right={
+            <Pressable
+              onPress={() =>
+                router.push({ pathname: '/commute/[id]', params: { id: 'new', label: commutes.some((c) => c.label.includes('출근')) ? '퇴근길' : '출근길' } })
+              }
+              hitSlop={10}
+            >
+              <Text style={{ color: t.primary, fontWeight: '700' }}>추가</Text>
+            </Pressable>
+          }
+        >
+          출퇴근 판단
+        </SectionTitle>
+        <Card style={{ paddingVertical: 4 }}>
+          {commutes.length === 0 ? (
+            <ListRow
+              icon="walk"
+              title="출근길 설정하기"
+              subtitle="집을 나설 때 버스·차 중 무엇이 나은지, 몇 시 도착인지 알려 드려요"
+              onPress={() => router.push({ pathname: '/commute/[id]', params: { id: 'new', label: '출근길' } })}
+              last
+            />
+          ) : (
+            commutes.map((c, i) => (
+              <ListRow
+                key={c.id}
+                icon="walk"
+                iconColor={c.enabled ? t.primary : t.sub}
+                title={c.label}
+                subtitle={`${c.home.name} → ${c.work.name} · ${formatTime(c.windowStart)}~${formatTime(c.windowEnd)} · ${describeDays(c.days)}${c.enabled ? '' : ' · 꺼짐'}`}
+                onPress={() => router.push({ pathname: '/commute/[id]', params: { id: c.id } })}
+                last={i === commutes.length - 1}
+              />
+            ))
+          )}
+        </Card>
 
         {!ride?.active ? (
           <Card style={{ paddingVertical: 4 }}>

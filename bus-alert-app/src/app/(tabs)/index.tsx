@@ -22,18 +22,22 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CommuteCard, CommuteSetupCard } from '../../components/CommuteCard';
 import { LiveArrivals } from '../../components/LiveArrivals';
 import { NamePrompt } from '../../components/NamePrompt';
 import { StopMap, type MapStop, type StopMapHandle } from '../../components/StopMap';
 import { Button, Icon, useTheme } from '../../components/ui';
 import { useFavorites } from '../../components/useFavorites';
 import { distanceM } from '../../core/decide';
+import type { CommuteProfile } from '../../core/commute';
+import { getActiveWindow } from '../../core/schedule';
 import type { RideAlert, RideRuntimeState, StopCandidate, StopDirection } from '../../core/types';
 import { resolveDirection } from '../../services/directionCache';
 import { setPickedStop } from '../../services/pickerStore';
 import { openStopDetail } from '../../services/stopNav';
 import {
   getApiKey,
+  getCommutes,
   getFavorites,
   getRide,
   getRideState,
@@ -76,11 +80,13 @@ export default function StopsScreen() {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [areaH, setAreaH] = useState(0);
   const [ride, setRide] = useState<RideAlert | null>(null);
+  const [commutes, setCommutes] = useState<CommuteProfile[]>([]);
   const [rideSt, setRideSt] = useState<RideRuntimeState | null>(null);
 
   // ── 데이터 ──
   const load = useCallback(async () => {
-    const [f, k, rd, rds] = await Promise.all([getFavorites(), getApiKey(), getRide(), getRideState()]);
+    const [f, k, rd, rds, cm] = await Promise.all([getFavorites(), getApiKey(), getRide(), getRideState(), getCommutes()]);
+    setCommutes(cm);
     setFavorites(f);
     setHasKey(!!k);
     setRide(rd);
@@ -415,8 +421,7 @@ export default function StopsScreen() {
               </View>
             ) : (
               <View style={[styles.sheetHead, { paddingBottom: 8 }]}>
-                <Text style={[styles.stopTitle, { color: t.text, flex: 1 }]}>즐겨찾는 정류장</Text>
-                {favorites.length ? <Text style={{ color: t.sub, fontSize: 12 }}>길게 눌러 편집</Text> : null}
+                <Text style={[styles.stopTitle, { color: t.text, flex: 1 }]}>{commutes.length ? '오늘의 이동' : '즐겨찾는 정류장'}</Text>
               </View>
             )}
           </View>
@@ -502,6 +507,22 @@ export default function StopsScreen() {
               )
             ) : (
               <>
+                {hasKey ? (
+                  commutes.length ? (
+                    [...commutes]
+                      .sort((a, b) => Number(!!getActiveWindow(b, new Date())) - Number(!!getActiveWindow(a, new Date())))
+                      .slice(0, 2)
+                      .map((c) => <CommuteCard key={`${c.id}-${refreshKey}`} profile={c} />)
+                  ) : (
+                    <CommuteSetupCard />
+                  )
+                ) : null}
+                {commutes.length ? (
+                  <View style={styles.nearHead}>
+                    <Text style={{ color: t.sub, fontSize: 13, fontWeight: '700', flex: 1 }}>즐겨찾는 정류장</Text>
+                    {favorites.length ? <Text style={{ color: t.sub, fontSize: 12 }}>길게 눌러 편집</Text> : null}
+                  </View>
+                ) : null}
                 {favorites.length === 0 ? (
                   <View style={[styles.favEmpty, { backgroundColor: t.bg }]}>
                     <Icon name="star-outline" size={22} color={t.sub} />
