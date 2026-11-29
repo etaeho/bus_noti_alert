@@ -90,6 +90,26 @@ def main() -> None:
             if str(x.get("nodeid")) in ("DJB8001612", "DJB8001611"):
                 print("   " + " / ".join(f"{y.get('nodeord')}.{y.get('nodenm')}({y.get('nodeid')},{y.get('gpslati')},{y.get('gpslong')})" for y in st[max(0, i - 1): i + 4]))
 
+    # 311 버스 위치 (버스위치정보 활용신청 확인)
+    if rid:
+        lc = call("311 버스 위치", f"{T}/BusLcInfoInqireService/getRouteAcctoBusLcList",
+                  {"cityCode": CITY, "routeId": rid, "numOfRows": 50}, quiet=True)
+        print(f"   311 운행 중 버스 {len(lc)}대" + (f" 예: {json.dumps(lc[0], ensure_ascii=False)}" if lc else ""))
+
+    # 키 등록 확인 (값은 출력하지 않음)
+    print(f"\n{'=' * 70}\n▶ 키 등록 확인")
+    for name in ["KAKAO_NATIVE_APP_KEY", "SEOUL_OPEN_API_KEY", "TMAP_APP_KEY", "GOOGLE_MAPS_API_KEY"]:
+        v = os.environ.get(name, "").strip()
+        print(f"   {name}: {'등록됨 (' + str(len(v)) + '자)' if v else '없음'}")
+    seoul = os.environ.get("SEOUL_OPEN_API_KEY", "").strip()
+    if seoul:
+        SECRETS.add(seoul)
+        try:
+            r = requests.get(f"http://swopenAPI.seoul.go.kr/api/subway/{urllib.parse.quote(seoul)}/json/realtimeStationArrival/0/3/{urllib.parse.quote('시청')}", timeout=20)
+            print(f"   서울 지하철 실시간 HTTP {r.status_code}: " + clean(r.text.strip()[:300]))
+        except Exception as e:  # noqa: BLE001
+            print("   서울 지하철 오류: " + clean(str(e))[:200])
+
     # 대전시 자체 BIS API (TAGO 대전 데이터가 비어 있을 때 대안) - BusStopID 는 nodeid 의 숫자 부분
     print(f"\n{'=' * 70}\n▶ 대전시 BIS 도착정보 (openapitraffic.daejeon.go.kr)")
     for sid in ["8001612", "8001611"]:
