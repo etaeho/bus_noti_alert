@@ -5,24 +5,25 @@ import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActionSheetIOS, Alert, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { HeroHeader, HeroPill } from '../../components/HeroHeader';
 import { LiveArrivals } from '../../components/LiveArrivals';
+import { openTripEditor, segmentsSummary } from '../../components/TripCard';
 import { Button, Card, EmptyState, Fab, Icon, ListRow, Muted, Pill, RouteBadge, SectionTitle, useTheme } from '../../components/ui';
-import type { CommuteProfile } from '../../core/commute';
+import type { Trip, TripKind } from '../../core/trip.types';
 import { describeAlertRule } from '../../core/format';
 import { describeDays, formatTime, getActiveWindow, getNextWindowStart } from '../../core/schedule';
 import { REGION_LABELS, type AlarmRuntimeState, type BusAlarm, type RideAlert, type RideRuntimeState } from '../../core/types';
 import { requestLocationPermissions } from '../../services/background';
 import { ensureNotificationPermission } from '../../services/notify';
 import { applyMonitoringChanges, useMonitoringStatus } from '../../services/runtime';
+import { getTrips } from '../../services/trips';
 import { useUnseenCount } from '../../services/useUnseenCount';
 import {
   getAlarms,
   getAllAlarmStates,
   getApiKey,
-  getCommutes,
   getHistory,
   getRide,
   getRideState,
@@ -48,7 +49,7 @@ export default function AlarmsScreen() {
   const status = useMonitoringStatus();
   const unseen = useUnseenCount();
   const [alarms, setAlarms] = useState<BusAlarm[]>([]);
-  const [commutes, setCommutes] = useState<CommuteProfile[]>([]);
+  const [trips, setTrips] = useState<Trip[]>([]);
   const [states, setStates] = useState<Record<string, AlarmRuntimeState>>({});
   const [ride, setRide] = useState<RideAlert | null>(null);
   const [rideState, setRideState] = useState<RideRuntimeState | null>(null);
@@ -66,7 +67,7 @@ export default function AlarmsScreen() {
       getApiKey(),
     ]);
     setAlarms(al);
-    setCommutes(await getCommutes());
+    setTrips(await getTrips().catch(() => [] as Trip[]));
     setStates(st);
     setRide(rd);
     setRideState(rds);
@@ -92,6 +93,28 @@ export default function AlarmsScreen() {
     await upsertAlarm({ ...a, enabled });
     await load();
     await applyMonitoringChanges();
+  };
+
+  const addTrip = () => {
+    const kinds: { kind: TripKind; label: string }[] = [
+      { kind: 'work', label: '출근길' },
+      { kind: 'home', label: '퇴근길' },
+      { kind: 'other', label: '기타' },
+    ];
+    const go = (i: number) => {
+      const k = kinds[i];
+      if (k) openTripEditor('new', k.kind, k.kind === 'other' ? '이동' : k.label);
+    };
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { title: '어떤 경로를 추가할까요?', options: [...kinds.map((k) => k.label), '취소'], cancelButtonIndex: kinds.length },
+        go,
+      );
+    } else {
+      Alert.alert('경로 추가', '퇴근 후 운동·학원에서 출발하는 경로도 따로 만들 수 있어요.', kinds.map((k, i) => ({ text: k.label, onPress: () => go(i) })), {
+        cancelable: true,
+      });
+    }
   };
 
   const activeAlarms = alarms.filter((a) => a.enabled && getActiveWindow(a, now));
@@ -224,37 +247,40 @@ export default function AlarmsScreen() {
 
         <SectionTitle
           right={
-            <Pressable
-              onPress={() =>
-                router.push({ pathname: '/commute/[id]', params: { id: 'new', label: commutes.some((c) => c.label.includes('출근')) ? '퇴근길' : '출근길' } })
-              }
-              hitSlop={10}
-            >
+            <Pressable onPress={addTrip} hitSlop={10} accessibilityRole="button" accessibilityLabel="경로 추가">
               <Text style={{ color: t.primary, fontWeight: '700' }}>추가</Text>
             </Pressable>
           }
         >
-          출퇴근 판단
+          출퇴근 경로
         </SectionTitle>
         <Card style={{ paddingVertical: 4 }}>
-          {commutes.length === 0 ? (
-            <ListRow
-              icon="walk"
-              title="출근길 설정하기"
-              subtitle="집을 나설 때 버스·차 중 무엇이 나은지, 몇 시 도착인지 알려 드려요"
-              onPress={() => router.push({ pathname: '/commute/[id]', params: { id: 'new', label: '출근길' } })}
-              last
-            />
+          {trips.length === 0 ? (
+            <>
+              <ListRow
+                icon="navigate-outline"
+                title="출근길 설정하기"
+                subtitle="집을 나설 때 무엇을 타고 어디서 갈아타서 몇 시에 도착하는지 알려 드려요"
+                onPress={() => openTripEditor('new', 'work', '출근길')}
+              />
+              <ListRow
+                icon="home-outline"
+                title="퇴근길 추가"
+                subtitle="회사뿐 아니라 운동·학원에서 출발하는 경로도 따로 만들 수 있어요"
+                onPress={() => openTripEditor('new', 'home', '퇴근길')}
+                last
+              />
+            </>
           ) : (
-            commutes.map((c, i) => (
+            trips.map((c, i) => (
               <ListRow
                 key={c.id}
-                icon="walk"
+                icon={c.kind === 'work' ? 'briefcase-outline' : c.kind === 'home' ? 'home-outline' : 'navigate-outline'}
                 iconColor={c.enabled ? t.primary : t.sub}
                 title={c.label}
-                subtitle={`${c.home.name} → ${c.work.name} · ${formatTime(c.windowStart)}~${formatTime(c.windowEnd)} · ${describeDays(c.days)}${c.enabled ? '' : ' · 꺼짐'}`}
-                onPress={() => router.push({ pathname: '/commute/[id]', params: { id: c.id } })}
-                last={i === commutes.length - 1}
+                subtitle={`${c.origin.name} → ${c.destination.name} · ${segmentsSummary(c.segments)}\n${formatTime(c.windowStart)}~${formatTime(c.windowEnd)} · ${describeDays(c.days)}${c.enabled ? '' : ' · 꺼짐'}`}
+                onPress={() => openTripEditor(c.id)}
+                last={i === trips.length - 1}
               />
             ))
           )}

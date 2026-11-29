@@ -22,22 +22,20 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CommuteCard, CommuteSetupCard } from '../../components/CommuteCard';
+import { TripCard, TripSetupCard } from '../../components/TripCard';
 import { LiveArrivals } from '../../components/LiveArrivals';
 import { NamePrompt } from '../../components/NamePrompt';
 import { StopMap, type MapStop, type StopMapHandle } from '../../components/StopMap';
 import { Button, Icon, useTheme } from '../../components/ui';
 import { useFavorites } from '../../components/useFavorites';
 import { distanceM } from '../../core/decide';
-import type { CommuteProfile } from '../../core/commute';
-import { getActiveWindow } from '../../core/schedule';
+import type { Trip } from '../../core/trip.types';
 import type { RideAlert, RideRuntimeState, StopCandidate, StopDirection } from '../../core/types';
 import { resolveDirection } from '../../services/directionCache';
 import { setPickedStop } from '../../services/pickerStore';
 import { openStopDetail } from '../../services/stopNav';
 import {
   getApiKey,
-  getCommutes,
   getFavorites,
   getRide,
   getRideState,
@@ -48,6 +46,7 @@ import {
   stopKeyOf,
   type FavoriteStop,
 } from '../../services/storage';
+import { pickTripsForNow, getTrips } from '../../services/trips';
 import { useNearbyStops } from '../../services/useNearbyStops';
 
 function formatDist(m?: number): string {
@@ -80,13 +79,19 @@ export default function StopsScreen() {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [areaH, setAreaH] = useState(0);
   const [ride, setRide] = useState<RideAlert | null>(null);
-  const [commutes, setCommutes] = useState<CommuteProfile[]>([]);
+  const [trips, setTrips] = useState<Trip[]>([]);
   const [rideSt, setRideSt] = useState<RideRuntimeState | null>(null);
 
   // ── 데이터 ──
   const load = useCallback(async () => {
-    const [f, k, rd, rds, cm] = await Promise.all([getFavorites(), getApiKey(), getRide(), getRideState(), getCommutes()]);
-    setCommutes(cm);
+    const [f, k, rd, rds, tr] = await Promise.all([
+      getFavorites(),
+      getApiKey(),
+      getRide(),
+      getRideState(),
+      getTrips().catch(() => [] as Trip[]),
+    ]);
+    setTrips(tr);
     setFavorites(f);
     setHasKey(!!k);
     setRide(rd);
@@ -142,6 +147,15 @@ export default function StopsScreen() {
       refreshingDirs.current = false;
     })();
   }, [favorites, hasKey]);
+
+  // 지금 보여 줄 경로 (지금 위치·시간대에 맞는 것, 최대 2개)
+  const shownTrips = useMemo(() => {
+    try {
+      return pickTripsForNow(trips, nearby.me, Date.now()).slice(0, 2);
+    } catch {
+      return trips.filter((x) => x.enabled).slice(0, 2);
+    }
+  }, [trips, nearby.me]);
 
   // 지도에 올릴 정류장 = 즐겨찾기 + 가까운 정류장
   const allStops = useMemo(() => {
@@ -421,7 +435,7 @@ export default function StopsScreen() {
               </View>
             ) : (
               <View style={[styles.sheetHead, { paddingBottom: 8 }]}>
-                <Text style={[styles.stopTitle, { color: t.text, flex: 1 }]}>{commutes.length ? '오늘의 이동' : '즐겨찾는 정류장'}</Text>
+                <Text style={[styles.stopTitle, { color: t.text, flex: 1 }]}>{trips.length ? '오늘의 이동' : '즐겨찾는 정류장'}</Text>
               </View>
             )}
           </View>
@@ -508,16 +522,13 @@ export default function StopsScreen() {
             ) : (
               <>
                 {hasKey ? (
-                  commutes.length ? (
-                    [...commutes]
-                      .sort((a, b) => Number(!!getActiveWindow(b, new Date())) - Number(!!getActiveWindow(a, new Date())))
-                      .slice(0, 2)
-                      .map((c) => <CommuteCard key={`${c.id}-${refreshKey}`} profile={c} />)
+                  trips.length ? (
+                    shownTrips.map((tr) => <TripCard key={`${tr.id}-${refreshKey}`} trip={tr} />)
                   ) : (
-                    <CommuteSetupCard />
+                    <TripSetupCard />
                   )
                 ) : null}
-                {commutes.length ? (
+                {trips.length ? (
                   <View style={styles.nearHead}>
                     <Text style={{ color: t.sub, fontSize: 13, fontWeight: '700', flex: 1 }}>즐겨찾는 정류장</Text>
                     {favorites.length ? <Text style={{ color: t.sub, fontSize: 12 }}>길게 눌러 편집</Text> : null}
