@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActionSheetIOS, Alert, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { HeroHeader, HeroPill } from '../../components/HeroHeader';
-import { openTripEditor, segmentsSummary } from '../../components/TripCard';
+import { openSetup, openTripEditor, segmentsSummary } from '../../components/TripCard';
 import { Card, Icon, ListRow, Muted, Pill, SectionTitle, useTheme } from '../../components/ui';
 import { departAlertOn, departLeadMin } from '../../core/depart';
 import type { Trip, TripKind } from '../../core/trip.types';
@@ -62,14 +62,17 @@ export default function AlarmsScreen() {
   }, [load]);
 
   const addTrip = () => {
-    const kinds: { kind: TripKind; label: string }[] = [
-      { kind: 'work', label: '출근길' },
-      { kind: 'home', label: '퇴근길' },
+    // 출퇴근: 집·회사만 고르는 설정 화면 / 추가 퇴근길(운동·학원)·기타: 직접 편집
+    const kinds: { kind: TripKind | 'setup'; label: string }[] = [
+      { kind: 'setup', label: '출퇴근 (집·회사)' },
+      { kind: 'home', label: '추가 퇴근길' },
       { kind: 'other', label: '기타' },
     ];
     const go = (i: number) => {
       const k = kinds[i];
-      if (k) openTripEditor('new', k.kind, k.kind === 'other' ? '이동' : k.label);
+      if (!k) return;
+      if (k.kind === 'setup') openSetup();
+      else openTripEditor('new', k.kind, k.kind === 'other' ? '이동' : '퇴근길');
     };
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(
@@ -164,8 +167,8 @@ export default function AlarmsScreen() {
               icon={trips.length ? 'checkmark-circle' : 'add-circle'}
               iconColor={trips.length ? t.success : t.warning}
               title="3. 첫 출근길 만들기"
-              subtitle={trips.length ? '완료' : '집 · 회사 · 탈 버스를 정하면 출발할 때를 알려 드려요'}
-              onPress={() => (trips.length ? undefined : openTripEditor('new', 'work', '출근길'))}
+              subtitle={trips.length ? '완료' : '집과 회사만 고르면 경로를 찾아 출발할 때를 알려 드려요'}
+              onPress={() => (trips.length ? undefined : openSetup())}
               last
             />
           </Card>
@@ -201,8 +204,8 @@ export default function AlarmsScreen() {
               <ListRow
                 icon="navigate-outline"
                 title="출근길 설정하기"
-                subtitle="집을 나설 때 무엇을 타고 어디서 갈아타서 몇 시에 도착하는지 알려 드려요"
-                onPress={() => openTripEditor('new', 'work', '출근길')}
+                subtitle="지도에서 집과 회사만 고르면 버스·지하철 경로를 찾아 드려요"
+                onPress={openSetup}
               />
               <ListRow
                 icon="home-outline"

@@ -32,6 +32,8 @@ export interface StopMapProps {
   flat?: boolean;
   /** 아래쪽이 시트로 가려지는 높이(px) - 선택 정류장을 보이는 영역 가운데에 */
   bottomInset?: number;
+  /** 처음 보여 줄 중심 (정류장·내 위치가 없을 때, 예: 장소 고르기) */
+  initialCenter?: { latitude: number; longitude: number } | null;
 }
 
 export interface StopMapHandle {
@@ -102,10 +104,11 @@ post({type:'ready'});
 </script></body></html>`;
 
 const LeafletStopMap = forwardRef<StopMapHandle, StopMapProps>(function LeafletStopMap(
-  { stops, selectedId, me, arrowTo, onSelect, onMoved, height = 300, flat, bottomInset = 0 },
+  { stops, selectedId, me, arrowTo, onSelect, onMoved, height = 300, flat, bottomInset = 0, initialCenter },
   ref,
 ) {
   const web = useRef<WebView>(null);
+  const initial = useRef(initialCenter ?? null);
   const [ready, setReady] = useState(false);
   const center = useRef<{ latitude: number; longitude: number } | null>(null);
 
@@ -119,6 +122,14 @@ const LeafletStopMap = forwardRef<StopMapHandle, StopMapProps>(function LeafletS
     const payload = JSON.stringify({ stops, selectedId: selectedId ?? null, me: me ?? null, arrowTo: arrowTo ?? null, fit: true, inset: bottomInset });
     web.current?.injectJavaScript(`window.setData(${payload});true;`);
   }, [ready, stops, selectedId, me, arrowTo, bottomInset]);
+
+  // 처음 중심 (한 번만) — 이동이 끝나면 'moved' 로 중심을 알려 준다
+  useEffect(() => {
+    const c = initial.current;
+    if (!ready || !c) return;
+    initial.current = null;
+    web.current?.injectJavaScript(`window.focusTo(${c.latitude},${c.longitude},17);true;`);
+  }, [ready]);
 
   const onMessage = (e: WebViewMessageEvent) => {
     try {

@@ -21,6 +21,11 @@ const REFRESH_SEC = 20;
 /** 대전 1호선 노선색 */
 const SUBWAY_COLOR = '#00A650';
 
+/** 출퇴근 설정 (집·회사만 고르면 경로 추천) */
+export function openSetup(): void {
+  router.push('/setup');
+}
+
 export function openTripEditor(id: string, kind?: TripKind, label?: string): void {
   router.push({ pathname: '/trip/[id]', params: { id, ...(kind ? { kind } : {}), ...(label ? { label } : {}) } });
 }
@@ -400,23 +405,23 @@ export function TripSetupCard() {
   const t = useTheme();
   return (
     <View style={[styles.card, { backgroundColor: t.primarySoft }]}>
-      <Pressable onPress={() => openTripEditor('new', 'work', '출근길')} accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.8 }}>
+      <Pressable onPress={openSetup} accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.8 }}>
         <View style={styles.head}>
           <Icon name="navigate-outline" size={20} color={t.primary} />
           <Text style={[styles.label, { color: t.primary, marginLeft: 6 }]}>출근길 설정하기</Text>
         </View>
         <Text style={{ color: t.text, fontSize: 13.5, lineHeight: 20, marginTop: 6 }}>
-          집 · 회사 · 타는 버스나 지하철을 정하면, 집을 나서는 순간 무엇을 타고 어디서 갈아타서 몇 시에 도착하는지 알려 드려요.
+          지도에서 집과 회사만 고르면 버스·지하철 경로를 찾아 드려요. 집을 나서는 순간 무엇을 타고 몇 시에 도착하는지 알려 드려요.
         </Text>
       </Pressable>
       <Pressable
-        onPress={() => openTripEditor('new', 'home', '퇴근길')}
+        onPress={() => openTripEditor('new', 'work', '출근길')}
         accessibilityRole="button"
         hitSlop={8}
         style={({ pressed }) => [styles.smallLink, pressed && { opacity: 0.6 }]}
       >
-        <Icon name="add" size={16} color={t.primary} />
-        <Text style={{ color: t.primary, fontWeight: '700', fontSize: 13.5, marginLeft: 2 }}>퇴근길 추가</Text>
+        <Icon name="create-outline" size={16} color={t.primary} />
+        <Text style={{ color: t.primary, fontWeight: '700', fontSize: 13.5, marginLeft: 4 }}>직접 편집</Text>
       </Pressable>
     </View>
   );

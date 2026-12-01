@@ -43,7 +43,7 @@ adb exec-out screencap -p > "$OUT/shot_2_history.png" || true
 adb shell uiautomator dump /sdcard/ui3.xml > /dev/null 2>&1 && adb pull /sdcard/ui3.xml "$OUT/ui_history.xml" > /dev/null 2>&1 || true
 
 # 알림 설정 · 설정 탭 · 하차 알림 화면 (스크린샷용)
-for s in "alarms:3_alarms" "settings:4_settings" "ride:5_ride" "trip/new:7_trip"; do
+for s in "alarms:3_alarms" "settings:4_settings" "ride:5_ride" "trip/new:7_trip" "setup:8_setup"; do
   adb shell am start -a android.intent.action.VIEW -d "busalert://${s%%:*}" "$PKG" > /dev/null 2>&1 || true
   sleep 7
   adb exec-out screencap -p > "$OUT/shot_${s##*:}.png" || true

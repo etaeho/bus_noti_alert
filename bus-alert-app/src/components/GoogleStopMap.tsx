@@ -9,7 +9,7 @@ import MapView, { Marker, Polyline, PROVIDER_GOOGLE, type Region } from 'react-n
 import type { StopMapHandle, StopMapProps } from './StopMap';
 
 export const GoogleStopMap = forwardRef<StopMapHandle, StopMapProps>(function GoogleStopMap(
-  { stops, selectedId, me, arrowTo, onSelect, onMoved, height = 300, flat, bottomInset = 0 },
+  { stops, selectedId, me, arrowTo, onSelect, onMoved, height = 300, flat, bottomInset = 0, initialCenter },
   ref,
 ) {
   const map = useRef<MapView>(null);
@@ -57,7 +57,7 @@ export const GoogleStopMap = forwardRef<StopMapHandle, StopMapProps>(function Go
 
   const sel = stops.find((s) => s.id === selectedId);
   // 처음 열 때부터 선택된 정류장(없으면 첫 정류장 → 내 위치) 중심으로
-  const start = sel ?? stops[0] ?? me;
+  const start = sel ?? stops[0] ?? me ?? initialCenter;
 
   return (
     <View style={[styles.wrap, { height }, flat && { borderRadius: 0 }]}>
@@ -73,7 +73,7 @@ export const GoogleStopMap = forwardRef<StopMapHandle, StopMapProps>(function Go
         }}
         mapPadding={{ top: 0, right: 0, bottom: bottomInset, left: 0 }}
         onMapReady={() => {
-          const s0 = stops.find((s) => s.id === selectedId) ?? me ?? stops[0];
+          const s0 = stops.find((s) => s.id === selectedId) ?? me ?? stops[0] ?? initialCenter;
           if (s0) {
             map.current?.animateToRegion(
               { latitude: s0.latitude, longitude: s0.longitude, latitudeDelta: 0.004, longitudeDelta: 0.004 },
