@@ -4,13 +4,23 @@
  * 1) 위치 업데이트 태스크 (주 엔진)
  *    - Android: 포그라운드 서비스(상시 알림)로 앱이 꺼져도 깨어남
  *    - iOS: 백그라운드 위치 모드로 실행 유지
- *    모드: 'ride'(하차 알림 진행 중, 15초 · 우선) > 'trip'(출발 알림을 켠 출퇴근 경로가 있음, 30초) > 'off'
+ *    모드: 'ride'(하차 알림 진행 중, 15초 · 우선) > 'trip'(출발 알림 경로의 서비스 구간 안, 30초) > 'off'
  *    위치가 들어올 때마다 감시 틱(하차 알림 · 출발 알림)을 실행한다. 위치는 "출발지에 있는지" 판단에만 쓰고 저장하지 않는다
  *    (출발지를 벗어난 뒤 걷는 속도 보정용 기록은 탑승지 도착 · 20분 뒤 지움).
- *    'trip' 모드의 틱은 경로 시간대 안에서만 일한다 (시간대 밖에는 저장소만 읽고 끝). Android 는 백그라운드에서
- *    포그라운드 서비스를 새로 시작할 수 없어서, 시간대 밖이라고 서비스를 멈추면 다음 시간대에 다시 켤 수 없다 →
- *    출발 알림을 켠 경로가 있는 동안 서비스를 유지한다 (예전 시간대 버스 알림의 'watch' 모드와 같은 방식).
- * 2) BackgroundTask (최소 15분): 위 둘이 OS 에 의해 중단됐을 때의 보조 수단
+ *
+ *    ── 상시 알림이 보이는 때 (C2) ──
+ *    · "🚏 하차 알림 진행 중": 하차 알림이 켜져 있는 동안 (예전과 같음)
+ *    · "🚶 출퇴근 안내 중": 출발 알림을 켠 경로의 서비스 구간 [시간대 시작 15분 전, 시간대 끝) 안에서,
+ *      그 구간에 앱이 한 번이라도 화면에 떴을 때만 (앱을 열었거나, 15분 전 "안내를 켤까요?" 알림을 눌렀을 때).
+ *      30분 이하로 붙은 시간대는 한 구간으로 합친다 (core/serviceSchedule.ts). 구간이 끝나면 다음 위치 틱에서 스스로 끈다.
+ *    · 그 밖의 시간에는 상시 알림이 없다.
+ *    왜 자동으로 못 켜나: Android 12+ 는 백그라운드에서 포그라운드 서비스 시작을 막고(예외: 정확한 알람 수신 ·
+ *    지오펜스 이벤트 · 알림 탭 · 배터리 최적화 제외 등), expo-location 은 그 예외와 상관없이 앱 화면이 떠 있지 않으면
+ *    startLocationUpdatesAsync(foregroundService) 를 거부한다 (AppForegroundedSingleton 검사). 그래서 시간대 직전
+ *    정확한 시각 예약 알림(serviceArm.ts) 을 눌러 앱을 여는 것으로 다시 켠다.
+ *    서비스 없이도 되는 것: 출발지 지오펜스 이탈 안내(경로 안내), 백그라운드 태스크(15분~, OS 가 늦출 수 있음) 의
+ *    출발 알림 판단 (시간대 안이면 현재 위치를 직접 구해서 판단 — 시각 정확도는 떨어짐).
+ * 2) BackgroundTask (최소 15분): 위치 서비스가 없거나 OS 에 의해 중단됐을 때의 보조 수단 + "안내 켜기" 예약 7일치 유지
  *
  * 이 파일은 앱 진입점(index.ts)에서 가장 먼저 import 되어야 한다 (TaskManager.defineTask 는 전역 스코프 필수).
  */
@@ -19,10 +29,11 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
-import { departAlertOn, tripServiceWanted } from '../core/depart';
+import { serviceWantedAt } from '../core/serviceSchedule';
 import { COMMUTE_GEOFENCE_TASK, handleCommuteExit } from './commute';
 import { runMonitorTick } from './monitor';
-import { getRide, getServiceMode, setServiceMode } from './storage';
+import { syncServiceArms } from './serviceArm';
+import { getRide, getServiceMode, logError, setServiceMode } from './storage';
 import { TRIP_GEOFENCE_TASK, getTrips, handleTripExit, noteTripWalkPositions } from './trips';
 
 export const LOCATION_TASK = 'bus-alert-location-task';
@@ -32,7 +43,10 @@ export const BG_TASK = 'bus-alert-background-task';
 type ServiceMode = 'off' | 'trip' | 'ride';
 
 TaskManager.defineTask(LOCATION_TASK, async ({ data, error }) => {
-  if (error) return;
+  if (error) {
+    await logError('위치 태스크', error);
+    return;
+  }
   // 출발지를 벗어난 뒤 첫 탑승지까지 걷는 속도 보정용 (기록 중인 경로가 없으면 바로 끝남)
   const locs = (data as { locations?: Location.LocationObject[] } | undefined)?.locations ?? [];
   const points = locs.map((l) => ({ latitude: l.coords.latitude, longitude: l.coords.longitude, at: l.timestamp, accuracy: l.coords.accuracy }));
@@ -46,8 +60,10 @@ TaskManager.defineTask(BG_TASK, async () => {
   try {
     await runMonitorTick({ source: 'background' });
     await ensureMonitoring({ allowStart: false });
+    await syncServiceArms();
     return BackgroundTask.BackgroundTaskResult.Success;
-  } catch {
+  } catch (e) {
+    await logError('백그라운드 태스크', e);
     return BackgroundTask.BackgroundTaskResult.Failed;
   }
 });
@@ -63,21 +79,21 @@ TaskManager.defineTask(COMMUTE_GEOFENCE_TASK, async ({ data, error }) => {
 
 // v2: 경로별 출발지(집·회사·헬스장·학원 …) 반경을 벗어나면 그 경로 안내 알림
 TaskManager.defineTask(TRIP_GEOFENCE_TASK, async ({ data, error }) => {
+  if (error) await logError('지오펜스 태스크', error);
   if (error || !data) return;
   const { eventType, region } = data as { eventType: Location.GeofencingEventType; region: Location.LocationRegion };
   if (eventType === Location.GeofencingEventType.Exit && region?.identifier) {
-    await handleTripExit(region.identifier);
+    await handleTripExit(region.identifier).catch((e) => logError('출발지 이탈 안내', e));
   }
 });
 
-/** ride > trip (출발 알림을 켠 경로가 있음 — 시간대 안 · 10분 전이면 지금 바로 필요) > off */
+/** ride > trip (출발 알림 경로의 서비스 구간 [시간대 시작 15분 전, 끝) 안) > off */
 async function desiredMode(): Promise<ServiceMode> {
   const ride = await getRide();
   if (ride?.active) return 'ride';
   const trips = await getTrips().catch(() => []);
-  if (tripServiceWanted(trips, Date.now())) return 'trip';
-  // 시간대 밖이어도 유지 (백그라운드에서 다시 시작할 수 없음)
-  return trips.some(departAlertOn) ? 'trip' : 'off';
+  // 구간 밖에서는 끈다 — 다음 구간 직전에 "안내 켜기" 예약 알림(serviceArm.ts) 으로 다시 켠다
+  return serviceWantedAt(trips, Date.now()) ? 'trip' : 'off';
 }
 
 function locationOptions(mode: Exclude<ServiceMode, 'off'>): Location.LocationTaskOptions {
@@ -142,7 +158,13 @@ export async function ensureMonitoring({ allowStart }: { allowStart: boolean }):
   }
 
   if (started) await Location.stopLocationUpdatesAsync(LOCATION_TASK).catch(() => {});
-  await Location.startLocationUpdatesAsync(LOCATION_TASK, locationOptions(mode));
+  try {
+    await Location.startLocationUpdatesAsync(LOCATION_TASK, locationOptions(mode));
+  } catch (e) {
+    await logError('위치 서비스 시작', e);
+    await setServiceMode('off');
+    return { mode, running: false, notice: '위치 서비스를 시작하지 못했습니다. 앱을 다시 열어 주세요.' };
+  }
   await setServiceMode(mode);
   return { mode, running: true };
 }

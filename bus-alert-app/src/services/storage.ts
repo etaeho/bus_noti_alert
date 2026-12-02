@@ -10,6 +10,7 @@ import * as SecureStore from 'expo-secure-store';
 import { resolveApiKey } from '../core/apiKey';
 import type { CommuteProfile, RouteLeg } from '../core/commute';
 import { emptyRideState } from '../core/decide';
+import { makeErrorEntry, makeInfoEntry, pushEntry, type LogEntry } from '../core/errorLog';
 import type { RideAlert, RideRuntimeState, StopCandidate } from '../core/types';
 
 /** 예전 버전 키 (alarms·alarmState 는 이전(migrateLegacyAlarms) 때 지움, settings 는 더 이상 안 씀 — 그대로 둠) */
@@ -98,15 +99,41 @@ export async function releaseLock(): Promise<void> {
   await AsyncStorage.removeItem(K.lock);
 }
 
-// ── 활동 로그 (문제 해결용, 화면에는 보이지 않음) ──
-export interface LogEntry {
-  at: number;
-  msg: string;
+// ── 앱 기록: 활동 + 오류 (설정 › 오류 기록 화면에서 보기 · 공유) ──
+export type { LogEntry } from '../core/errorLog';
+
+/** 기록 쓰기는 한 줄로 세운다 (같은 프로세스 안에서 동시에 읽고 쓰다 항목이 사라지지 않도록) */
+let logQueue: Promise<void> = Promise.resolve();
+function pushLog(entry: LogEntry): Promise<void> {
+  const run = logQueue.then(async () => {
+    const list = await readJson<LogEntry[]>(K.log, []);
+    await writeJson(K.log, pushEntry(Array.isArray(list) ? list : [], entry));
+  });
+  logQueue = run.catch(() => {});
+  return run;
 }
+
+/** 활동 기록 (문구에 실패/오류가 있으면 오류로 분류). 비밀 값 · URL 쿼리는 지운다 */
 export async function appendLog(msg: string): Promise<void> {
+  await pushLog(makeInfoEntry(msg));
+}
+
+/** 오류 기록: 시각 · 어디서 · 메시지 · 스택 앞부분 (최근 300개). 절대 throw 하지 않는다 */
+export async function logError(context: string, err: unknown): Promise<void> {
+  try {
+    await pushLog(makeErrorEntry(context, err));
+  } catch {
+    // 기록 실패는 무시
+  }
+}
+
+export async function getLogs(): Promise<LogEntry[]> {
   const list = await readJson<LogEntry[]>(K.log, []);
-  list.unshift({ at: Date.now(), msg });
-  await writeJson(K.log, list.slice(0, 80));
+  return Array.isArray(list) ? list : [];
+}
+
+export async function clearLogs(): Promise<void> {
+  await AsyncStorage.removeItem(K.log);
 }
 
 // ── 알림 기록 (최근 알림 화면) ──

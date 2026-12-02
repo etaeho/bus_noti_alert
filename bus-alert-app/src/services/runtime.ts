@@ -5,17 +5,24 @@ import { ensureMonitoring, registerBackgroundTask, type MonitoringStatus } from 
 import { migrateLegacyAlarms } from './legacy';
 import { runMonitorTick } from './monitor';
 import { ensureNotificationPermission, setupNotificationChannels } from './notify';
+import { dismissArmPrompts, syncServiceArms } from './serviceArm';
+import { logError } from './storage';
 import { syncTripGeofences } from './trips';
 
 type Listener = (s: MonitoringStatus) => void;
 const listeners = new Set<Listener>();
 let lastStatus: MonitoringStatus = { mode: 'off', running: false };
 
-/** 출퇴근 경로 · 하차 설정이 바뀐 뒤 반드시 호출: 서비스 재구성 + 즉시 1틱 */
+/**
+ * 출퇴근 경로 · 하차 설정이 바뀐 뒤 · 앱이 화면에 올 때 호출: 서비스 재구성 + "안내 켜기" 예약 다시 걸기 + 즉시 1틱
+ * (앱이 화면에 있을 때만 위치 포그라운드 서비스를 시작할 수 있다 — background.ts 참고)
+ */
 export async function applyMonitoringChanges(): Promise<MonitoringStatus> {
   const status = await ensureMonitoring({ allowStart: true });
   lastStatus = status;
   listeners.forEach((l) => l(status));
+  if (status.running && status.mode === 'trip') void dismissArmPrompts();
+  void syncServiceArms();
   void foregroundTick();
   return status;
 }
@@ -45,7 +52,7 @@ export function useMonitorRuntime(): void {
       await migrateLegacyAlarms().catch(() => {});
       await ensureNotificationPermission().catch(() => false);
       await registerBackgroundTask();
-      await applyMonitoringChanges().catch(() => {});
+      await applyMonitoringChanges().catch((e) => logError('감시 시작', e));
       await syncTripGeofences();
     })();
     const start = () => {

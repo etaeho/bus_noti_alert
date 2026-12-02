@@ -4,13 +4,18 @@
  *  - 하차 알림 (도착정보 조회 간격 pollIntervalSec 지킴) — 가장 우선
  *  - 출발 알림 (출퇴근 경로 시간대 안 · 출발지에 있을 때, 경로마다 60초에 1번까지 계획 계산)
  */
+import * as Location from 'expo-location';
+
 import { fetchArrivals } from '../core/busApi';
 import { decideRide } from '../core/decide';
+import { departAlertOn } from '../core/depart';
 import type { TrackPoint } from '../core/learn';
+import { isTripWindowActive } from '../core/tripData';
 import { CHANNEL_RIDE, deliver } from './notify';
 import {
   appendLog,
   getApiKey,
+  logError,
   getRide,
   getRideState,
   releaseLock,
@@ -18,7 +23,7 @@ import {
   saveRideState,
   tryAcquireLock,
 } from './storage';
-import { checkDepartAlerts } from './trips';
+import { checkDepartAlerts, getTrips } from './trips';
 
 let running: Promise<void> | null = null;
 
@@ -31,13 +36,15 @@ export interface TickOptions {
 export function runMonitorTick(opts: TickOptions): Promise<void> {
   if (running) return running;
   running = (async () => {
+    // 위치 서비스 없이 도는 백그라운드 태스크: 출발 알림 시간대 안이면 지금 위치를 직접 구한다 (잠금 잡기 전에)
+    const here = opts.here ?? (opts.source === 'background' ? await backgroundPosition() : null);
     if (!(await tryAcquireLock(25_000))) return;
     try {
       const rideActive = await tickRide();
       // 버스에 타고 있으면 출발 알림은 보지 않음
-      if (!rideActive) await checkDepartAlerts(opts.here ?? null);
+      if (!rideActive) await checkDepartAlerts(here);
     } catch (e) {
-      await appendLog(`[${opts.source}] 감시 오류: ${(e as Error).message}`);
+      await logError(`감시 (${opts.source})`, e);
     } finally {
       await releaseLock();
     }
@@ -45,6 +52,24 @@ export function runMonitorTick(opts: TickOptions): Promise<void> {
     running = null;
   });
   return running;
+}
+
+/** 출발 알림을 켠 경로의 시간대 안일 때만 현재 위치 1회 (최대 20초). 위치 서비스가 꺼진 시간대의 보조 */
+async function backgroundPosition(): Promise<TrackPoint | null> {
+  try {
+    const now = Date.now();
+    const trips = await getTrips();
+    if (!trips.some((t) => departAlertOn(t) && isTripWindowActive(t, now))) return null;
+    if (!(await Location.getBackgroundPermissionsAsync()).granted) return null;
+    const pos = await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      new Promise<null>((r) => setTimeout(() => r(null), 20_000)),
+    ]);
+    if (!pos) return null;
+    return { latitude: pos.coords.latitude, longitude: pos.coords.longitude, at: pos.timestamp || now, accuracy: pos.coords.accuracy };
+  } catch {
+    return null;
+  }
 }
 
 /** 하차 알림 1틱. 하차 알림이 진행 중이면 true */
@@ -65,7 +90,10 @@ async function tickRide(): Promise<boolean> {
       routes: [ride.routeNo],
     });
   } catch (e) {
-    await saveRideState({ ...prev, lastPolledAt: now, lastError: (e as Error).message });
+    const msg = (e as Error).message;
+    // 같은 오류가 계속되면 한 번만 기록 (장애 중 30초마다 쌓이지 않도록)
+    if (msg !== prev.lastError) await logError(`하차 알림 도착정보 (${ride.routeNo}번)`, e);
+    await saveRideState({ ...prev, lastPolledAt: now, lastError: msg });
     return true;
   }
   const { notifications, state, finished } = decideRide(ride, prev, arrivals, now);

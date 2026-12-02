@@ -5,7 +5,7 @@ import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -103,6 +103,7 @@ export default function SettingsScreen() {
         <SectionTitle>앱 정보</SectionTitle>
         <Card>
           <ListRow icon="information-circle" title="설치된 버전" subtitle={version ? `${version} · ${build}` : build} />
+          <ListRow icon="bug-outline" title="오류 기록" subtitle="앱 오류 · 백그라운드 실패 기록 보기 · 공유" onPress={() => router.push('/logs')} />
           <ListRow
             icon="download"
             title="최신 버전 받기"

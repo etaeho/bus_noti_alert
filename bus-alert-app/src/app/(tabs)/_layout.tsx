@@ -21,7 +21,11 @@ function useOpenHistoryOnLaunch(): void {
       })();
     }
     // 알림을 눌러 앱을 열면 기록 탭으로
-    const sub = Notifications.addNotificationResponseReceivedListener(() => router.navigate('/history'));
+    // (출퇴근 안내 켜기 예약 알림은 앱만 열면 됨 → 그대로 홈)
+    const sub = Notifications.addNotificationResponseReceivedListener((r) => {
+      if ((r.notification.request.content.data as { svcArm?: unknown } | undefined)?.svcArm) return;
+      router.navigate('/history');
+    });
     return () => sub.remove();
   }, []);
 }

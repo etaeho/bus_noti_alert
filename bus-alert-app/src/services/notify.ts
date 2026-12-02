@@ -7,6 +7,8 @@ import { appendHistory, type HistoryKind } from './storage';
 /** 출발 알림 · 출발지 이탈 안내 (채널 ID 는 예전 버전과 같게 유지 — 사용자가 바꾼 소리·진동 설정 보존) */
 export const CHANNEL_BUS = 'bus-arrival';
 export const CHANNEL_RIDE = 'ride-alight';
+/** 출퇴근 시간대 직전 "눌러서 안내 켜기" 예약 알림 (serviceArm.ts) */
+export const CHANNEL_ARM = 'trip-arm';
 /** 예전 "감시 시작 안내" 예약 알림 채널 — 새로 만들지 않고 이전 때 지운다 */
 const LEGACY_CHANNEL_REMINDER = 'monitor-reminder';
 
@@ -32,6 +34,12 @@ export async function setupNotificationChannels(): Promise<void> {
     name: '하차 알림',
     importance: Notifications.AndroidImportance.MAX,
     vibrationPattern: [0, 600, 300, 600, 300, 600],
+    sound: 'default',
+  });
+  await Notifications.setNotificationChannelAsync(CHANNEL_ARM, {
+    name: '출퇴근 안내 시작',
+    description: '출퇴근 시간대 직전에 눌러서 출발 알림을 켜는 안내',
+    importance: Notifications.AndroidImportance.DEFAULT,
     sound: 'default',
   });
 }
