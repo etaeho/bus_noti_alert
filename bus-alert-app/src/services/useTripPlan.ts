@@ -13,6 +13,7 @@ import type { AllModePlans } from '../core/modes';
 import type { PlannedTrip } from '../core/trip';
 import type { LatLng, ModeDecision, TravelMode, Trip } from '../core/trip.types';
 import { NEAR_ORIGIN_M, hasPlace } from '../core/tripData';
+import { noteJourneyFromApp } from './journeyTrack';
 import { computeTripPlan, computeTripPlans, setTodayMode } from './trips';
 
 export interface TripPlanState {
@@ -147,6 +148,8 @@ export function useTripPlans(trip: Trip | null, intervalSec = 20): TripPlansStat
       if (my !== seq.current) return;
       setDecision(r.decision);
       setPlans(r.plans);
+      // 출발지를 벗어난 뒤 처음 본 계획이면 도착 정확도 기록 (지오펜스 이탈을 놓친 경우)
+      if (from) void noteJourneyFromApp(trip, from, r.decision, r.plans).catch(() => {});
       setFromHere(!!from);
       setError('');
     } catch (e) {

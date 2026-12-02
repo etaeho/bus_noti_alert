@@ -3,6 +3,7 @@
  * 한 번에 하나만 돌며 다음을 확인한다.
  *  - 하차 알림 (도착정보 조회 간격 pollIntervalSec 지킴) — 가장 우선
  *  - 출발 알림 (출퇴근 경로 시간대 안 · 출발지에 있을 때, 경로마다 60초에 1번까지 계획 계산)
+ *  - 진행 중인 출발 기록 (도착 정확도 · 내 버스 추적, services/journeyTrack)
  */
 import * as Location from 'expo-location';
 
@@ -23,6 +24,7 @@ import {
   saveRideState,
   tryAcquireLock,
 } from './storage';
+import { tickJourneys } from './journeyTrack';
 import { checkDepartAlerts, getTrips } from './trips';
 
 let running: Promise<void> | null = null;
@@ -43,6 +45,8 @@ export function runMonitorTick(opts: TickOptions): Promise<void> {
       const rideActive = await tickRide();
       // 버스에 타고 있으면 출발 알림은 보지 않음
       if (!rideActive) await checkDepartAlerts(here);
+      // 진행 중인 출발 기록: 정리 · 내 버스 추적 (기록이 없으면 저장소만 읽고 끝)
+      await tickJourneys(here).catch((e) => logError(`도착 기록 (${opts.source})`, e));
     } catch (e) {
       await logError(`감시 (${opts.source})`, e);
     } finally {

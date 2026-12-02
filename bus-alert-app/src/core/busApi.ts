@@ -505,6 +505,7 @@ export async function lookupStop(
 const TAGO_NEARBY_URL = 'http://apis.data.go.kr/1613000/BusSttnInfoInqireService/getCrdntPrxmtSttnList';
 const TAGO_STOP_ROUTES_URL = 'http://apis.data.go.kr/1613000/BusSttnInfoInqireService/getSttnThrghRouteList';
 const TAGO_ROUTE_STOPS_URL = 'http://apis.data.go.kr/1613000/BusRouteInfoInqireService/getRouteAcctoThrghSttnList';
+const TAGO_BUS_LOCATION_URL = 'http://apis.data.go.kr/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList';
 const GBIS_STATION_AROUND_URL = 'https://apis.data.go.kr/6410000/busstationservice/v2/getBusStationAroundListv2';
 const SEOUL_STATION_BY_NAME_URL = 'http://ws.bus.go.kr/api/rest/stationinfo/getStationByName';
 const SEOUL_STATION_BY_POS_URL = 'http://ws.bus.go.kr/api/rest/stationinfo/getStationByPos';
@@ -1043,4 +1044,70 @@ export async function routeStops(serviceKey: string, stop: StopCandidate, routeN
     first ??= stops;
   }
   return first ?? [];
+}
+
+// ───────────────────────────── 버스 위치 ─────────────────────────────
+
+export interface BusLocation {
+  routeNo: string;
+  vehicleno: string;
+  latitude: number;
+  longitude: number;
+  /** 차량이 마지막으로 지난(또는 서 있는) 정류소 */
+  nodeId: string;
+  nodeOrd?: number;
+  nodeName: string;
+}
+
+/** (도시:정류장:노선번호) → 이 정류장을 지나는 routeId (24시간 메모리 캐시) */
+const busRouteIdCache = new Map<string, { at: number; routeId: string | null }>();
+
+/** 버스 위치 응답 → BusLocation (좌표 없는 항목은 버림) */
+export function parseBusLocations(items: Item[], routeNo: string): BusLocation[] {
+  return items
+    .map((it) => ({
+      routeNo: str(it.routenm, routeNo),
+      vehicleno: str(it.vehicleno),
+      latitude: Number(it.gpslati),
+      longitude: Number(it.gpslong),
+      nodeId: str(it.nodeid),
+      nodeOrd: num(it.nodeord),
+      nodeName: str(it.nodenm),
+    }))
+    .filter((v) => v.vehicleno && Number.isFinite(v.latitude) && Number.isFinite(v.longitude) && v.latitude !== 0 && v.longitude !== 0);
+}
+
+/**
+ * 노선의 지금 버스 위치 (TAGO 버스위치정보 getRouteAcctoBusLcList, TAGO 권역만 — 그 밖은 []).
+ * routeId 는 정류장 경유노선에서 찾고(같은 번호가 여럿이면 이 정류장을 지나는 것), 24시간 캐시.
+ * 캐시가 차 있으면 호출 1번 (노선 정류소 목록은 이미 노선 구간 계산에서 캐시돼 있는 경우가 많음).
+ */
+export async function fetchBusLocations(serviceKey: string, stop: StopCandidate, routeNo: string): Promise<BusLocation[]> {
+  if (isGbisRegion(stop.region) || stop.region === 'seoul' || !stop.stationId || !routeNo.trim()) return [];
+  const key = requireKey(serviceKey);
+  const city = stop.cityCode || TAGO_CITY_CODES[stop.region] || '25';
+  const want = routeNo.trim().toUpperCase();
+  const ck = `${city}:${stop.stationId}:${want}`;
+  let hit = busRouteIdCache.get(ck);
+  if (!hit || Date.now() - hit.at > ROUTE_CACHE_MS) {
+    const ids = (await tagoStopRouteIds(key, city, stop.stationId)).filter((x) => x.routeNo.toUpperCase() === want);
+    let routeId: string | null = ids[0]?.routeId ?? null;
+    if (ids.length > 1) {
+      for (const { routeId: id } of ids) {
+        const stops = await tagoRouteStopList(key, city, id).catch(() => [] as RouteStop[]);
+        if (stops.some((s) => s.nodeId === stop.stationId)) {
+          routeId = id;
+          break;
+        }
+      }
+    }
+    hit = { at: Date.now(), routeId };
+    busRouteIdCache.set(ck, hit);
+  }
+  if (!hit.routeId) return [];
+  const items = await tagoItems(
+    buildUrl(TAGO_BUS_LOCATION_URL, { serviceKey: key, cityCode: city, routeId: hit.routeId, numOfRows: 100, pageNo: 1, _type: 'json' }),
+    'low',
+  );
+  return parseBusLocations(items, routeNo.trim());
 }

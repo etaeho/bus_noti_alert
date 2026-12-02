@@ -135,6 +135,12 @@ export default function AlarmsScreen() {
                 <Icon name="chevron-forward" size={18} color={t.sub} />
               </View>
             }
+          />
+          <ListRow
+            icon="stopwatch-outline"
+            title="도착 정확도"
+            subtitle="출발할 때 알려 준 도착 시각과 실제 도착 비교"
+            onPress={() => router.push('/accuracy')}
             last
           />
         </Card>

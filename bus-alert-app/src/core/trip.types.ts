@@ -197,6 +197,8 @@ export interface TripPlan {
   recommend: 'transit' | 'car' | 'none';
   headline: string;
   detail: string;
+  /** 지난 도착 기록으로 도착 시각에 더한 보정 (초, core/accuracy.ts). 없으면 보정 안 함 */
+  arriveBiasSec?: number;
 }
 
 /** 시간대 묶음 (학습 시 같은 묶음끼리 비교) */

@@ -35,6 +35,8 @@ import { COMMUTE_GEOFENCE_TASK, handleCommuteExit } from './commute';
 import { runMonitorTick } from './monitor';
 import { syncServiceArms } from './serviceArm';
 import { getRide, getServiceMode, logError, setServiceMode, getServiceStyle } from './storage';
+import { handleJourneyArrival, noteJourneyPositions } from './journeyTrack';
+import { DEST_REGION_PREFIX } from './journeys';
 import { TRIP_GEOFENCE_TASK, getTrips, handleTripExit, noteTripWalkPositions } from './trips';
 
 export const LOCATION_TASK = 'bus-alert-location-task';
@@ -52,6 +54,8 @@ TaskManager.defineTask(LOCATION_TASK, async ({ data, error }) => {
   const locs = (data as { locations?: Location.LocationObject[] } | undefined)?.locations ?? [];
   const points = locs.map((l) => ({ latitude: l.coords.latitude, longitude: l.coords.longitude, at: l.timestamp, accuracy: l.coords.accuracy }));
   if (points.length) await noteTripWalkPositions(points).catch(() => {});
+  // 진행 중인 출발 기록: 도착지 반경 도착 감지 · 내 버스 추적용 최근 위치
+  if (points.length) await noteJourneyPositions(points).catch(() => {});
   const here = points.reduce<(typeof points)[number] | null>((a, p) => (!a || p.at > a.at ? p : a), null);
   await runMonitorTick({ source: 'location', here });
   await ensureMonitoring({ allowStart: false });
@@ -83,8 +87,15 @@ TaskManager.defineTask(TRIP_GEOFENCE_TASK, async ({ data, error }) => {
   if (error) await logError('지오펜스 태스크', error);
   if (error || !data) return;
   const { eventType, region } = data as { eventType: Location.GeofencingEventType; region: Location.LocationRegion };
-  if (eventType === Location.GeofencingEventType.Exit && region?.identifier) {
-    await handleTripExit(region.identifier).catch((e) => logError('출발지 이탈 안내', e));
+  const id = region?.identifier;
+  if (!id) return;
+  if (id.startsWith(DEST_REGION_PREFIX)) {
+    // 도착지 반경 진입 → 도착 정확도 기록
+    if (eventType === Location.GeofencingEventType.Enter) await handleJourneyArrival(id.slice(DEST_REGION_PREFIX.length), Date.now(), 'geofence').catch((e) => logError('도착 기록', e));
+    return;
+  }
+  if (eventType === Location.GeofencingEventType.Exit) {
+    await handleTripExit(id).catch((e) => logError('출발지 이탈 안내', e));
   }
 });
 

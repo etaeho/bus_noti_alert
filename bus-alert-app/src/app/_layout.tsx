@@ -25,6 +25,7 @@ export default function RootLayout() {
         <Stack.Screen name="ride" options={{ title: '하차 알림' }} />
         <Stack.Screen name="history" options={{ title: '받은 알림' }} />
         <Stack.Screen name="logs" options={{ title: '오류 기록' }} />
+        <Stack.Screen name="accuracy" options={{ title: '정확도' }} />
         <Stack.Screen name="setup" options={{ title: '출퇴근 설정' }} />
         <Stack.Screen name="trip/[id]" options={{ title: '경로 설정' }} />
         <Stack.Screen name="commute/[id]" options={{ title: '경로 설정' }} />

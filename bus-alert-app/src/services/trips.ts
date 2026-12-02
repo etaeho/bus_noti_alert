@@ -13,6 +13,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 
+import { applyArriveBias } from '../core/accuracy';
 import { fetchArrivals, routeStops } from '../core/busApi';
 import { distanceM } from '../core/decide';
 import { updateWalkSpeed, type TrackPoint } from '../core/learn';
@@ -48,6 +49,7 @@ import {
 } from '../core/depart';
 import { getCarDayEvent } from './calendar';
 import { getHolidays } from './holidays';
+import { arrivalBiasFor, calibratePlans, journeyDestRegions, recordJourney } from './journeys';
 import { CHANNEL_BUS, deliver } from './notify';
 import { appendLog, getApiKey, getCommutes } from './storage';
 import { getTmapKey, tmapDriveSec } from './tmap';
@@ -369,8 +371,10 @@ export async function computeTripPlans(
 ): Promise<TripPlans> {
   const input = await collectTripInput(trip, from);
   if (trip.hasCar) await addDriveOverrides(input, { car: true, parkRide: true });
-  const plans = planAllModes(input);
   const now = input.now;
+  // 지난 도착 기록으로 도착 시각 보정 (core/accuracy, 표본 5개 이상 · |중앙 오차| > 1분일 때만)
+  const bias = await arrivalBiasFor(trip, now).catch(() => ({ transit: 0, car: 0, 'park-ride': 0 }));
+  const plans = calibratePlans(planAllModes(input), bias);
   const manual = opts?.manual !== undefined ? opts.manual : await getTodayMode(trip.id).catch(() => null);
   const calendarCarDay =
     opts?.calendarCarDay !== undefined
@@ -389,7 +393,7 @@ export async function computeTripPlans(
   });
   if (!planFor(plans, decision.mode)) {
     if (decision.mode !== 'transit') await addDriveOverrides(input, { car: true, parkRide: decision.mode === 'park-ride' });
-    const p = planTripMode(input, decision.mode);
+    const p = applyArriveBias(planTripMode(input, decision.mode), bias[decision.mode]);
     if (decision.mode === 'car') plans.car = p;
     else if (decision.mode === 'park-ride') plans.parkRide = p;
   }
@@ -449,9 +453,8 @@ export async function syncTripGeofences(): Promise<void> {
     const bg = await Location.getBackgroundPermissionsAsync();
     if (!bg.granted) return;
     // 다시 시작하면 지역 목록이 통째로 바뀐다
-    await Location.startGeofencingAsync(
-      TRIP_GEOFENCE_TASK,
-      list.map((t) => ({
+    await Location.startGeofencingAsync(TRIP_GEOFENCE_TASK, [
+      ...list.map((t) => ({
         identifier: t.id,
         latitude: t.origin.latitude,
         longitude: t.origin.longitude,
@@ -459,7 +462,9 @@ export async function syncTripGeofences(): Promise<void> {
         notifyOnEnter: false,
         notifyOnExit: true,
       })),
-    );
+      // 진행 중인 출발 기록의 도착지 ('dest:<tripId>', 들어오면 도착 시각 기록 — services/journeyTrack)
+      ...(await journeyDestRegions(list).catch(() => [])),
+    ]);
   } catch (e) {
     await appendLog(`경로 지오펜스 등록 실패: ${(e as Error).message}`).catch(() => {});
   }
@@ -495,14 +500,26 @@ export async function handleTripExit(tripId: string): Promise<void> {
   } catch {
     // 출발지 기준
   }
-  if (quiet) return;
   try {
     const { decision, plans } = await computeTripPlans(trip, from);
-    const plan = planFor(plans, decision.mode) ?? plans.transit;
-    const body = decision.reason === 'late' ? `${plan.detail}\n대중교통: ${plans.transit.headline}` : plan.detail;
-    await deliver({ key: `commute-${trip.id}-${day}`, title: `${trip.label} · ${modeHeadline(decision, plans, trip)}`, body }, CHANNEL_BUS);
+    if (!quiet) {
+      const plan = planFor(plans, decision.mode) ?? plans.transit;
+      const body = decision.reason === 'late' ? `${plan.detail}\n대중교통: ${plans.transit.headline}` : plan.detail;
+      await deliver({ key: `commute-${trip.id}-${day}`, title: `${trip.label} · ${modeHeadline(decision, plans, trip)}`, body }, CHANNEL_BUS);
+    }
+    // 도착 정확도 기록 (출발 알림 뒤 조용히 나간 경우도 이탈 시각 기준 예상으로 갱신)
+    await noteJourney(trip, decision, plans, 'exit', now.getTime());
   } catch (e) {
     await appendLog(`${trip.label} 판단 실패: ${(e as Error).message}`).catch(() => {});
+  }
+}
+
+/** 출발 안내를 도착 정확도 기록으로 (새 기록이면 도착지 지오펜스 등록). 실패해도 안내에는 영향 없음 */
+export async function noteJourney(trip: Trip, decision: ModeDecision, plans: AllModePlans, source: 'depart' | 'exit' | 'app', at: number): Promise<void> {
+  try {
+    if (await recordJourney(trip, decision, plans, source, at)) await syncTripGeofences();
+  } catch (e) {
+    await appendLog(`${trip.label} 도착 기록 실패: ${(e as Error).message}`).catch(() => {});
   }
 }
 
@@ -554,6 +571,7 @@ export async function checkDepartAlerts(here: TrackPoint | null): Promise<void> 
       all[trip.id] = { day, notifiedAt: t, checkedAt: now };
       await writeJson(DEPART_KEY, all);
       await deliver({ key: `depart-${trip.id}-${day}`, ...msg }, CHANNEL_BUS);
+      await noteJourney(trip, decision, plans, 'depart', t);
     } catch (e) {
       await appendLog(`${trip.label} 출발 알림 판단 실패: ${(e as Error).message}`).catch(() => {});
     }

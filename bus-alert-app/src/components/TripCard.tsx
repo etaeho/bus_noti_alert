@@ -9,6 +9,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { biasText } from '../core/accuracy';
 import { hhmm, minText } from '../core/commute';
 import { routeStyle } from '../core/routeStyle';
 import { targetArriveAt, type AllModePlans } from '../core/modes';
@@ -163,7 +164,7 @@ export function TripCard({ trip }: { trip: Trip }) {
       : best.state === 'hurry'
         ? '빠른 걸음으로'
         : `${hhmm(best.leaveBy)}까지 출발`;
-  const unc = best ? plusMinus(best.uncertaintySec) : '';
+  const unc = best ? plusMinus(best.uncertaintySec) + (plan?.arriveBiasSec ? ` · ${biasText(plan.arriveBiasSec)}` : '') : '';
   const target = plan && best ? targetText(trip, plan.at, best.arriveAt) : null;
   // 역까지 차는 앞 구간을 건너뛰어 lines 에 '' 가 들어 있음
   const visibleLines = best ? best.lines.map((l, i) => ({ l, i })).filter((x) => x.l) : [];
