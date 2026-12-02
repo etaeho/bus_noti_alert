@@ -294,3 +294,13 @@ export async function markCommuteNotified(id: string, day: string): Promise<void
   m[id] = day;
   await writeJson(COMMUTE_NOTIFIED_KEY, m);
 }
+
+// ── 출발 알림 방식: 'always' = 상시 알림으로 확실히 (기본), 'window' = 시간대 직전에만 (예약 알림을 눌러 켬) ──
+const SERVICE_STYLE_KEY = 'busalert:serviceStyle:v1';
+export type ServiceStyle = 'always' | 'window';
+export async function getServiceStyle(): Promise<ServiceStyle> {
+  return ((await AsyncStorage.getItem(SERVICE_STYLE_KEY).catch(() => null)) === 'window' ? 'window' : 'always');
+}
+export async function setServiceStyle(v: ServiceStyle): Promise<void> {
+  await AsyncStorage.setItem(SERVICE_STYLE_KEY, v);
+}

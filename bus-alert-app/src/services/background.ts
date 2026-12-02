@@ -29,11 +29,12 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
+import { departAlertOn } from '../core/depart';
 import { serviceWantedAt } from '../core/serviceSchedule';
 import { COMMUTE_GEOFENCE_TASK, handleCommuteExit } from './commute';
 import { runMonitorTick } from './monitor';
 import { syncServiceArms } from './serviceArm';
-import { getRide, getServiceMode, logError, setServiceMode } from './storage';
+import { getRide, getServiceMode, logError, setServiceMode, getServiceStyle } from './storage';
 import { TRIP_GEOFENCE_TASK, getTrips, handleTripExit, noteTripWalkPositions } from './trips';
 
 export const LOCATION_TASK = 'bus-alert-location-task';
@@ -92,7 +93,11 @@ async function desiredMode(): Promise<ServiceMode> {
   const ride = await getRide();
   if (ride?.active) return 'ride';
   const trips = await getTrips().catch(() => []);
-  // 구간 밖에서는 끈다 — 다음 구간 직전에 "안내 켜기" 예약 알림(serviceArm.ts) 으로 다시 켠다
+  // 기본('always'): 출발 알림이 켜진 경로가 있으면 계속 켜 둔다 (안드로이드는 백그라운드에서 다시 켤 수 없어 확실하게)
+  if ((await getServiceStyle()) === 'always') {
+    return trips.some((t) => t.enabled && departAlertOn(t)) ? 'trip' : 'off';
+  }
+  // 'window': 구간 밖에서는 끈다 — 다음 구간 직전에 "안내 켜기" 예약 알림(serviceArm.ts) 으로 다시 켠다
   return serviceWantedAt(trips, Date.now()) ? 'trip' : 'off';
 }
 

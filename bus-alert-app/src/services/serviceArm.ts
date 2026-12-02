@@ -17,7 +17,7 @@ import { Platform } from 'react-native';
 import { hhmm } from '../core/commute';
 import { nextArmTimes, SERVICE_LEAD_MS } from '../core/serviceSchedule';
 import { CHANNEL_ARM, setupNotificationChannels } from './notify';
-import { logError } from './storage';
+import { getServiceStyle, logError } from './storage';
 import { getTrips } from './trips';
 
 export const ARM_ID_PREFIX = 'svc-arm-';
@@ -38,6 +38,8 @@ export async function syncServiceArms(): Promise<number> {
     ]);
     // 알림을 못 띄우거나 위치 "항상 허용"이 없으면 서비스도 못 켬 → 예약하지 않음
     if (!np?.granted || !bg?.granted) return 0;
+    // 상시 방식이면 "안내 켜기" 예약 알림이 필요 없음
+    if ((await getServiceStyle()) === 'always') return 0;
 
     if (Platform.OS === 'android') await setupNotificationChannels().catch(() => {});
     const trips = await getTrips();

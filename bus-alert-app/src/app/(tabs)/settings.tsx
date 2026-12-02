@@ -12,10 +12,12 @@ import { Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { CalendarCard } from '../../components/CalendarCard';
 import { HeroHeader } from '../../components/HeroHeader';
 import { IntegrationHelper } from '../../components/IntegrationHelper';
-import { Card, ListRow, Muted, Pill, SectionTitle, useTheme } from '../../components/ui';
+import { Card, ListRow, Muted, Pill, SectionTitle, ToggleRow, useTheme } from '../../components/ui';
 import { requestLocationPermissions } from '../../services/background';
 import { ensureNotificationPermission } from '../../services/notify';
 import { applyMonitoringChanges, useMonitoringStatus } from '../../services/runtime';
+import { syncServiceArms } from '../../services/serviceArm';
+import { getServiceStyle, setServiceStyle, type ServiceStyle } from '../../services/storage';
 
 const APK_URL = 'https://github.com/etaeho/bus_noti_alert/releases/download/app-dev/bus-alert.apk';
 
@@ -23,6 +25,7 @@ export default function SettingsScreen() {
   const t = useTheme();
   const status = useMonitoringStatus();
   const [perm, setPerm] = useState({ notifications: false, foreground: false, background: false });
+  const [style, setStyle] = useState<ServiceStyle>('always');
 
   const load = useCallback(async () => {
     const [np, fp, bp] = await Promise.all([
@@ -31,6 +34,7 @@ export default function SettingsScreen() {
       Location.getBackgroundPermissionsAsync().catch(() => null),
     ]);
     setPerm({ notifications: !!np?.granted, foreground: !!fp?.granted, background: !!bp?.granted });
+    setStyle(await getServiceStyle());
   }, []);
 
   useFocusEffect(
@@ -96,6 +100,26 @@ export default function SettingsScreen() {
             />
           ) : null}
           {status.notice ? <Muted style={{ marginTop: 6 }}>{status.notice}</Muted> : null}
+        </Card>
+
+        <SectionTitle>출발 알림 방식</SectionTitle>
+        <Card>
+          <ToggleRow
+            label="출발 알림 확실히 받기"
+            hint={
+              style === 'always'
+                ? '켜짐: "출퇴근 안내 중" 알림이 계속 떠 있지만, 출발 알림이 제때 옵니다 (권장)'
+                : '꺼짐: 출퇴근 시간 15분 전에 "안내를 켤까요?" 알림을 눌러야 출발 알림이 정확합니다'
+            }
+            value={style === 'always'}
+            onChange={async (v) => {
+              const next = v ? 'always' : 'window';
+              setStyle(next);
+              await setServiceStyle(next);
+              await applyMonitoringChanges().catch(() => {});
+              await syncServiceArms().catch(() => 0);
+            }}
+          />
         </Card>
 
         <CalendarCard />
