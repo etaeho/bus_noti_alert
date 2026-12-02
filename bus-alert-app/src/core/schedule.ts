@@ -85,4 +85,20 @@ export function describeDays(days: Weekday[]): string {
   return sorted.map((d) => labels[d]).join('·');
 }
 
+/** 평일(월~금) 중에서만 고른 반복인지 (요일을 하나도 안 고르면 매일 → false) */
+export function isWeekdaysOnly(days: readonly Weekday[]): boolean {
+  return days.length > 0 && days.every((d) => d >= 1 && d <= 5);
+}
+
+/**
+ * 공휴일이라 출발·이탈 알림을 건너뛸지.
+ * 평일만 반복하는 경로이고, 지금 열린 회차가 시작된 날(없으면 오늘)이 공휴일 목록('YYYY-MM-DD')에 있으면 true.
+ * 주말·매일 반복하는 경로는 공휴일에도 쓰는 것으로 보고 건너뛰지 않는다.
+ */
+export function skipForHoliday(alarm: ScheduleWindow, now: Date, holidays: readonly string[]): boolean {
+  if (!holidays.length || !isWeekdaysOnly(alarm.days)) return false;
+  const key = getActiveWindow(alarm, now)?.sessionKey ?? dateKey(now);
+  return holidays.includes(key);
+}
+
 export { DAY_MS };

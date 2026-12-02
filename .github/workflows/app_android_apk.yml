@@ -37,6 +37,8 @@ jobs:
       KAKAO_NATIVE_APP_KEY: ${{ secrets.KAKAO_NATIVE_APP_KEY }}
       # 필수: 공공데이터포털(data.go.kr) 서비스 키 — 앱에 넣어 빌드 (사용자가 따로 입력하지 않음)
       DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
+      # 선택: TMAP 앱 키 — 차 이동 시간에 실시간 교통 반영 (없으면 추정, 앱 설정에서 직접 넣을 수도 있음)
+      TMAP_APP_KEY: ${{ secrets.TMAP_APP_KEY }}
 
     steps:
       - uses: actions/checkout@v4
@@ -80,6 +82,13 @@ jobs:
           else
             echo "::warning::KAKAO_NATIVE_APP_KEY 가 없어 휴대폰 캘린더만 사용합니다"
             echo "- 📅 캘린더: 휴대폰 캘린더만 (KAKAO_NATIVE_APP_KEY 미등록)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "$TMAP_APP_KEY" ]; then
+            echo "✅ TMAP_APP_KEY 등록됨 (${#TMAP_APP_KEY}자) → 차 이동 시간 실시간 교통 반영"
+            echo "- 🚗 차 시간: TMAP 실시간 교통" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "TMAP_APP_KEY 없음 → 차 이동 시간은 추정 (앱 설정 › 연동 도우미에서 넣을 수 있음)"
+            echo "- 🚗 차 시간: 추정 (TMAP_APP_KEY 미등록)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: 의존성 설치

@@ -45,6 +45,7 @@ https://www.data.go.kr/iim/api/selectAPIAcountView.do
 1. 가입/로그인: https://openapi.sk.com
 2. **My Project → 프로젝트 생성** → 상품 **TMAP → 자동차 경로안내(Routes)** 사용 신청 (무료 사용량 있음)
 3. 프로젝트의 **App Key** 복사 → Secret `TMAP_APP_KEY`
+   - 또는 앱 **설정 › 연동 도우미 › TMAP** 에서 붙여넣기 · 확인 (시험 경로로 확인되면 기기에만 저장, 빌드 키보다 우선)
 4. 문서: https://skopenapi.readme.io/reference/자동차-경로안내
 
 ## 4. Google 지도 (등록 완료)

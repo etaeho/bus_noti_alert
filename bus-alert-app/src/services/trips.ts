@@ -18,7 +18,8 @@ import { distanceM } from '../core/decide';
 import { updateWalkSpeed, type TrackPoint } from '../core/learn';
 import { DEFAULT_CAR_KEYWORDS, decideMode, detectDriving, modeHeadline, planAllModes, planFor, planTripMode, type AllModePlans } from '../core/modes';
 import { subwaySegmentData } from '../core/subway';
-import { boardPoint, planTrip, tripFromCommuteProfile, type PlannedTrip, type PlanTripInput } from '../core/trip';
+import { skipForHoliday } from '../core/schedule';
+import { boardPoint, parkRideIndex, planTrip, tripFromCommuteProfile, type PlannedTrip, type PlanTripInput } from '../core/trip';
 import {
   WALK_ARRIVE_M,
   WALK_TRACK_MAX_MS,
@@ -46,8 +47,10 @@ import {
   type DepartState,
 } from '../core/depart';
 import { getCarDayEvent } from './calendar';
+import { getHolidays } from './holidays';
 import { CHANNEL_BUS, deliver } from './notify';
 import { appendLog, getApiKey, getCommutes } from './storage';
+import { getTmapKey, tmapDriveSec } from './tmap';
 
 export { newTrip, pickTripsForNow } from '../core/tripData';
 
@@ -234,6 +237,8 @@ async function collectTripInput(trip: Trip, from?: LatLng | null): Promise<PlanT
   const segs = trip.segments;
   const key = segs.length ? await getApiKey() : '';
   const data: SegmentData[] = new Array(segs.length);
+  // 공휴일 (특일정보 승인 시) → 지하철 시간표 요일 구분
+  const holidays = segs.some((s) => s.mode === 'subway') ? await getHolidays().catch(() => [] as string[]) : [];
 
   const one = async (i: number): Promise<void> => {
     const seg = segs[i];
@@ -254,7 +259,7 @@ async function collectTripInput(trip: Trip, from?: LatLng | null): Promise<PlanT
       }
       data[i] = busSegmentData(seg, board, alight, now);
     } else {
-      const d = await subwaySegmentData(key, seg, now, { useApi: false }).catch(
+      const d = await subwaySegmentData(key, seg, now, { useApi: false, holidays }).catch(
         () => ({ departures: [], rideSec: {} }) as SegmentData,
       );
       data[i] = subwayLearnedOverride(seg, d, now);
@@ -302,6 +307,45 @@ async function collectTripInput(trip: Trip, from?: LatLng | null): Promise<PlanT
   return { now, from: from ?? trip.origin, trip: planned, data };
 }
 
+/** TMAP 운전 시간을 기다리는 최대 시간 — 넘으면 추정으로 */
+const TMAP_WAIT_MS = 6000;
+
+/**
+ * TMAP 키가 있으면 실시간 교통 운전 시간을 input.driveSecOverride 에 채움 (차: 출발지 → 도착지, 역까지 차: 출발지 → 탑승지).
+ * 실패·시간 초과면 그대로 (planner 가 추정으로). 오류는 던지지 않는다.
+ */
+async function addDriveOverrides(input: PlanTripInput, want: { car: boolean; parkRide: boolean }): Promise<void> {
+  const { trip, from } = input;
+  if (!hasPlace(from)) return;
+  const key = await getTmapKey().catch(() => '');
+  if (!key) return;
+  const jobs: Promise<void>[] = [];
+  const over = { ...(input.driveSecOverride ?? {}) };
+  if (want.car && over.car == null && hasPlace(trip.destination)) {
+    jobs.push(
+      tmapDriveSec(key, from, trip.destination, input.now)
+        .then((r) => void (over.car = r.sec))
+        .catch(() => {}),
+    );
+  }
+  const k = parkRideIndex(trip);
+  if (want.parkRide && over.parkRide == null && k >= 0) {
+    const board = boardPoint(trip.segments[k], from);
+    if (hasPlace(board)) {
+      jobs.push(
+        tmapDriveSec(key, from, board, input.now)
+          .then((r) => void (over.parkRide = r.sec))
+          .catch(() => {}),
+      );
+    }
+  }
+  if (!jobs.length) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([Promise.all(jobs), new Promise<void>((r) => (timer = setTimeout(r, TMAP_WAIT_MS)))]);
+  if (timer) clearTimeout(timer);
+  input.driveSecOverride = { ...over };
+}
+
 /** 지금 판단 (버스·지하철 데이터 수집 → planTrip, 잰 탑승 시간 학습 저장). from 없으면 출발지 기준 */
 export async function computeTripPlan(trip: Trip, from?: LatLng | null): Promise<PlannedTrip> {
   return planTrip(await collectTripInput(trip, from));
@@ -324,6 +368,7 @@ export async function computeTripPlans(
   opts?: { manual?: TravelMode | null; calendarCarDay?: { title: string } | null },
 ): Promise<TripPlans> {
   const input = await collectTripInput(trip, from);
+  if (trip.hasCar) await addDriveOverrides(input, { car: true, parkRide: true });
   const plans = planAllModes(input);
   const now = input.now;
   const manual = opts?.manual !== undefined ? opts.manual : await getTodayMode(trip.id).catch(() => null);
@@ -343,6 +388,7 @@ export async function computeTripPlans(
     parkRidePlan: plans.parkRide,
   });
   if (!planFor(plans, decision.mode)) {
+    if (decision.mode !== 'transit') await addDriveOverrides(input, { car: true, parkRide: decision.mode === 'park-ride' });
     const p = planTripMode(input, decision.mode);
     if (decision.mode === 'car') plans.car = p;
     else if (decision.mode === 'park-ride') plans.parkRide = p;
@@ -429,6 +475,8 @@ export async function handleTripExit(tripId: string): Promise<void> {
   if (!trip?.enabled || !trip.segments.length) return;
   const now = new Date();
   if (!isTripWindowActive(trip, now.getTime())) return;
+  // 평일만 쓰는 경로는 공휴일엔 안내하지 않음
+  if (skipForHoliday(trip, now, await getHolidays().catch(() => [] as string[]))) return;
   const day = dayKey(now);
   const notified = await readJson<Record<string, string>>(NOTIFIED_KEY, {});
   if (notified[trip.id] === day) return;
@@ -467,7 +515,11 @@ export async function handleTripExit(tripId: string): Promise<void> {
  */
 export async function checkDepartAlerts(here: TrackPoint | null): Promise<void> {
   const nowMs = Date.now();
-  const trips = (await getTrips()).filter((t) => departAlertOn(t) && isTripWindowActive(t, nowMs));
+  const active = (await getTrips()).filter((t) => departAlertOn(t) && isTripWindowActive(t, nowMs));
+  if (!active.length) return;
+  // 평일만 쓰는 경로는 공휴일엔 알리지 않음
+  const holidays = await getHolidays().catch(() => [] as string[]);
+  const trips = active.filter((t) => !skipForHoliday(t, new Date(nowMs), holidays));
   if (!trips.length) return;
   const day = dayKey(new Date(nowMs));
   const exitNotified = await readJson<Record<string, string>>(NOTIFIED_KEY, {});

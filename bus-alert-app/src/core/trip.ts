@@ -103,6 +103,11 @@ export interface PlanTripInput {
   trip: Trip;
   /** trip.segments 와 같은 순서로 하나씩 */
   data: SegmentData[];
+  /**
+   * 실시간 교통 운전 시간 (초, TMAP 등 — 출발 준비·주차 미포함). 있으면 추정 대신 씀.
+   *  car: 출발지(from) → 도착지, parkRide: 출발지 → 역까지 차 탑승지 (parkRideIndex)
+   */
+  driveSecOverride?: { car?: number | null; parkRide?: number | null };
 }
 
 // ── 작은 도우미 ──
@@ -447,18 +452,40 @@ function driveUnc(sec: number): number {
   return Math.max(120, Math.max(0, sec - CAR_OVERHEAD_SEC) * DRIVE_UNCERTAINTY_RATIO);
 }
 
+/** 실시간 교통 운전 시간의 오차 비율 (TMAP) — 최소 1분 */
+export const LIVE_DRIVE_UNCERTAINTY_RATIO = 0.1;
+
+function validOverride(v: number | null | undefined): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+}
+
+/**
+ * 차 이동 시간 (초, 출발 준비·주차 포함) + 오차. override(실시간 운전 초)가 있으면 그것 + 준비 6분, 오차 ±10%.
+ * 없으면 carEstimateSec 와 오차 ±20%.
+ */
+export function driveTime(
+  override: number | null | undefined,
+  estimate: () => number,
+): { sec: number; unc: number; live: boolean } {
+  const o = validOverride(override);
+  if (o != null) return { sec: o + CAR_OVERHEAD_SEC, unc: Math.max(60, o * LIVE_DRIVE_UNCERTAINTY_RATIO), live: true };
+  const sec = estimate();
+  return { sec, unc: driveUnc(sec), live: false };
+}
+
 /** 차로 출발지(지금 위치) → 도착지 */
 export function planCar(input: PlanTripInput): PlannedTrip {
   const { now, from, trip, data } = input;
-  const sec = carEstimateSec(from, trip.destination, trip, data);
+  const dt = driveTime(input.driveSecOverride?.car, () => carEstimateSec(from, trip.destination, trip, data));
+  const sec = dt.sec;
   const arriveAt = now + sec * 1000;
-  const unc = Math.round(driveUnc(sec));
+  const unc = Math.round(dt.unc);
   const step: TripStep = {
     kind: 'drive',
-    title: `차로 ${trip.destination.name}까지 (추정)`,
+    title: `차로 ${trip.destination.name}까지 (${dt.live ? '실시간 교통' : '추정'})`,
     startAt: now,
     endAt: arriveAt,
-    estimated: true,
+    estimated: !dt.live,
     uncertaintySec: unc,
   };
   const option: PlannedOption = {
@@ -469,7 +496,7 @@ export function planCar(input: PlanTripInput): PlannedTrip {
     state: 'ok',
     arriveAt,
     uncertaintySec: unc,
-    estimated: true,
+    estimated: !dt.live,
   };
   return {
     at: now,
@@ -479,7 +506,9 @@ export function planCar(input: PlanTripInput): PlannedTrip {
     car: { sec, arriveAt },
     recommend: 'car',
     headline: `차로 가세요 · ${hhmm(arriveAt)} 도착 (${plusMinus(unc)})`,
-    detail: `차로 ${minText(sec)} (출발 준비·주차 포함, 교통 상황에 따라 달라요)`,
+    detail: dt.live
+      ? `차로 ${minText(sec)} (출발 준비·주차 포함, TMAP 실시간 교통 기준)`
+      : `차로 ${minText(sec)} (출발 준비·주차 포함, 교통 상황에 따라 달라요)`,
   };
 }
 
@@ -504,8 +533,9 @@ export function planParkRide(input: PlanTripInput): PlannedTrip | null {
   const segs = trip.segments;
   const seg = segs[k];
   const board = boardPoint(seg, from);
-  const drive = carEstimateSec(from, board, trip, data, k);
-  const dUnc = driveUnc(drive);
+  const dt = driveTime(input.driveSecOverride?.parkRide, () => carEstimateSec(from, board, trip, data, k));
+  const drive = dt.sec;
+  const dUnc = dt.unc;
   const park = PARK_RIDE_SEC + walkIntoSec(seg);
   const readyAt = now + (drive + park) * 1000;
   const needAt = readyAt + BOARD_MARGIN_SEC * 1000;
@@ -524,7 +554,7 @@ export function planParkRide(input: PlanTripInput): PlannedTrip | null {
   const options: PlannedOption[] = starts.map((chosen) => {
     const slack = (chosen.boardAt - needAt) / 1000;
     const steps: TripStep[] = [
-      { kind: 'drive', title: `차로 ${where}까지 (추정)`, startAt: now, endAt: now + drive * 1000, estimated: true, uncertaintySec: Math.round(dUnc) },
+      { kind: 'drive', title: `차로 ${where}까지 (${dt.live ? '실시간 교통' : '추정'})`, startAt: now, endAt: now + drive * 1000, estimated: !dt.live, uncertaintySec: Math.round(dUnc) },
       { kind: 'walk', title: `주차 후 ${where}로`, startAt: now + drive * 1000, endAt: readyAt, estimated: false, uncertaintySec: 0 },
     ];
     // 운전이 늦어져 차편을 놓칠 수 있을 때만 운전 오차를 도착 오차에 넣음
@@ -552,7 +582,7 @@ export function planParkRide(input: PlanTripInput): PlannedTrip | null {
     : '';
   const headline = best ? `${where}까지 차로 · ${label} · ${hhmm(best.arriveAt)} 도착 (${plusMinus(best.uncertaintySec)})` : '';
   const detail = best
-    ? [`${where}까지 차로 ${minText(drive)} + 주차 ${minText(PARK_RIDE_SEC)}`, ...best.steps.map(stepLine), '※ 운전 시간은 추정이에요'].join('\n')
+    ? [`${where}까지 차로 ${minText(drive)} + 주차 ${minText(PARK_RIDE_SEC)}`, ...best.steps.map(stepLine), dt.live ? '※ 운전 시간은 TMAP 실시간 교통 기준이에요' : '※ 운전 시간은 추정이에요'].join('\n')
     : '';
   return { at: now, tripId: trip.id, options, best, car: null, recommend: 'transit', headline, detail };
 }
@@ -591,7 +621,7 @@ export function planTrip(input: PlanTripInput): PlannedTrip {
 
   const car = trip.hasCar
     ? (() => {
-        const sec = carEstimateSec(from, trip.destination, trip, data);
+        const { sec } = driveTime(input.driveSecOverride?.car, () => carEstimateSec(from, trip.destination, trip, data));
         return { sec, arriveAt: now + sec * 1000 };
       })()
     : null;

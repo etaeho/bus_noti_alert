@@ -1,5 +1,5 @@
 /**
- * 설정 탭: 권한 · 캘린더 연동 · 앱 정보 (사용자가 직접 쓰는 것만)
+ * 설정 탭: 연동 도우미 · 권한 · 캘린더 연동 · 앱 정보 (사용자가 직접 쓰는 것만)
  */
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
@@ -11,6 +11,7 @@ import { Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
 
 import { CalendarCard } from '../../components/CalendarCard';
 import { HeroHeader } from '../../components/HeroHeader';
+import { IntegrationHelper } from '../../components/IntegrationHelper';
 import { Card, ListRow, Muted, Pill, SectionTitle, useTheme } from '../../components/ui';
 import { requestLocationPermissions } from '../../services/background';
 import { ensureNotificationPermission } from '../../services/notify';
@@ -65,6 +66,8 @@ export default function SettingsScreen() {
     <ScrollView contentContainerStyle={styles.container}>
       <HeroHeader title="설정" />
       <View style={{ padding: 16 }}>
+        <IntegrationHelper />
+
         <SectionTitle>권한</SectionTitle>
         <Card>
           <ListRow
